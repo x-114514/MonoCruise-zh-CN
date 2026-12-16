@@ -32,11 +32,13 @@ from ui.main_window.overlay_chrome import (
     sync_overlay_to_parent,
 )
 from ui.main_window.widgets import CheckBox
+from shared.i18n import get_language, tr
 
 logger = logging.getLogger(__name__)
 
 _ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 CONSENT_MARKDOWN = os.path.join(_ASSET_DIR, "clip_contribution.md")
+CONSENT_MARKDOWN_ZH_CN = os.path.join(_ASSET_DIR, "clip_contribution.zh_CN.md")
 
 _CARD_WIDTH = 620
 _BODY_HEIGHT = 380
@@ -86,6 +88,9 @@ class ConsentOverlay(QWidget):
         self._on_accept = on_accept
         self._on_decline = on_decline
         self._unlocked = False
+        self._showing_chinese = (
+            os.path.basename(markdown_path) == "clip_contribution.zh_CN.md"
+        )
 
         attach_overlay(self, parent)
 
@@ -101,11 +106,26 @@ class ConsentOverlay(QWidget):
         card_lay.setContentsMargins(24, 20, 24, 20)
 
         title, body_html = _render_markdown(markdown_path)
-        title_lbl = QLabel(title or "Help improve AEB and ACC")
-        title_lbl.setStyleSheet("font-size: 15px; font-weight: bold; background: transparent;")
-        title_lbl.setWordWrap(True)
-        title_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        card_lay.addWidget(title_lbl)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        self._title_lbl = QLabel(title or tr("consent.title_fallback"))
+        self._title_lbl.setStyleSheet(
+            "font-size: 15px; font-weight: bold; background: transparent;"
+        )
+        self._title_lbl.setWordWrap(True)
+        self._title_lbl.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        title_row.addWidget(self._title_lbl, 1)
+        self._language_btn = QPushButton(
+            tr("common.view_english")
+            if self._showing_chinese
+            else tr("common.view_chinese")
+        )
+        self._language_btn.setObjectName("quietButton")
+        self._language_btn.clicked.connect(self._toggle_document_language)
+        title_row.addWidget(self._language_btn, 0, Qt.AlignmentFlag.AlignTop)
+        card_lay.addLayout(title_row)
 
         self._body = _ConsentBody()
         self._body.setOpenExternalLinks(True)
@@ -122,7 +142,7 @@ class ConsentOverlay(QWidget):
         self._screenshot = CheckBox()
         self._screenshot.setFixedSize(24, 24)
         self._screenshot.setChecked(screenshot_default)
-        shot_lbl = QLabel("Include the screenshot")
+        shot_lbl = QLabel(tr("consent.include_screenshot"))
         shot_lbl.setStyleSheet("background: transparent;")
         shot_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         shot_row.addStretch(1)
@@ -134,15 +154,15 @@ class ConsentOverlay(QWidget):
         btn_row.setSpacing(12)
         # Inline with the buttons rather than its own row: it is one small line
         # and a full row of its own left a large hole once it clears.
-        self._hint = QLabel("Scroll to the end to continue")
+        self._hint = QLabel(tr("consent.scroll_hint"))
         self._hint.setStyleSheet("font-size: 11px; color: #9a9a9a; background: transparent;")
         btn_row.addWidget(self._hint)
         btn_row.addStretch(1)
-        decline_btn = QPushButton("Not now")
+        decline_btn = QPushButton(tr("consent.not_now"))
         decline_btn.setObjectName("dangerButton")
         decline_btn.clicked.connect(self._decline)
         btn_row.addWidget(decline_btn)
-        self._accept_btn = QPushButton("Turn it on")
+        self._accept_btn = QPushButton(tr("consent.turn_on"))
         self._accept_btn.setEnabled(False)
         self._accept_btn.clicked.connect(self._accept)
         btn_row.addWidget(self._accept_btn)
@@ -192,6 +212,22 @@ class ConsentOverlay(QWidget):
         self._on_accept(self.include_screenshot)
         self._close()
 
+    def _toggle_document_language(self) -> None:
+        self._showing_chinese = not self._showing_chinese
+        path = CONSENT_MARKDOWN_ZH_CN if self._showing_chinese else CONSENT_MARKDOWN
+        title, body_html = _render_markdown(path)
+        self._title_lbl.setText(title or tr("consent.title_fallback"))
+        self._body.setHtml(body_html)
+        self._language_btn.setText(
+            tr("common.view_english")
+            if self._showing_chinese
+            else tr("common.view_chinese")
+        )
+        self._unlocked = False
+        self._accept_btn.setEnabled(False)
+        self._hint.setText(tr("consent.scroll_hint"))
+        QTimer.singleShot(0, self._check_read)
+
     def _decline(self) -> None:
         if self._on_decline:
             self._on_decline()
@@ -226,7 +262,7 @@ def _render_markdown(path: str) -> tuple[str, str]:
             text = fh.read()
     except OSError:
         logger.exception("consent document could not be read")
-        return "", "<p>The consent document could not be loaded, so this cannot be enabled.</p>"
+        return "", f"<p>{tr('consent.load_failed')}</p>"
     title, rest = _split_title(text)
     try:
         from shared.markdown_renderer import GitHubMarkdownRenderer
@@ -244,10 +280,16 @@ def show_consent(
     on_accept: Callable[[bool], None],
     on_decline: Callable[[], None] | None = None,
     *,
-    markdown_path: str = CONSENT_MARKDOWN,
+    markdown_path: str | None = None,
     screenshot_default: bool = True,
 ) -> ConsentOverlay:
     """Show the consent overlay inside *parent*. Returns the overlay widget."""
+    if markdown_path is None:
+        markdown_path = (
+            CONSENT_MARKDOWN_ZH_CN
+            if get_language() == "zh_CN"
+            else CONSENT_MARKDOWN
+        )
     return ConsentOverlay(
         parent,
         markdown_path=markdown_path,

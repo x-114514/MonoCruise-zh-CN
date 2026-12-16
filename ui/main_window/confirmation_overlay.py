@@ -22,6 +22,7 @@ from ui.main_window.overlay_chrome import (
     OverlayCard,
     sync_overlay_to_parent,
 )
+from shared.i18n import tr
 
 _CARD_WIDTH = 380
 
@@ -64,12 +65,12 @@ class ConfirmationOverlay(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(12)
 
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton(tr("common.cancel"))
         cancel_btn.setObjectName("dangerButton")
         cancel_btn.clicked.connect(self._cancel)
         btn_row.addWidget(cancel_btn)
 
-        confirm_btn = QPushButton("Confirm")
+        confirm_btn = QPushButton(tr("common.confirm"))
         confirm_btn.clicked.connect(self._confirm)
         btn_row.addWidget(confirm_btn)
 

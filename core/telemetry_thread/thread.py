@@ -22,6 +22,7 @@ from core.thread_management.registry import registry
 from core.settings import Settings
 from core.sending_thread.accel_to_pedals import compute_estimated_mass_kg
 from core.radar.ego_geometry import EgoGeometry, geometry_from_sdk
+from shared.i18n import tr
 
 
 logger = logging.getLogger(__name__)
@@ -354,7 +355,12 @@ class TelemetryThread(BaseThread):
             if not self.data.is_connected:
                 # Imported lazily: keeps this module importable without Qt.
                 from ui.popup.popup_window import PopupWindow
-                PopupWindow.emit("SDK connected", "MonoCruise is now connected to the game", "c", 3000)
+                PopupWindow.emit(
+                    tr("popup.sdk_connected"),
+                    tr("popup.sdk_connected_body"),
+                    "c",
+                    3000,
+                )
             with self.data._lock:
                 self.data.is_connected = True
             _apply_telemetry(self.data, raw)

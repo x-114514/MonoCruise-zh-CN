@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 
 import core.settings as _settings  # noqa: E402  (needs the sys.path insert above)
+import shared.i18n as _i18n  # noqa: E402
 
 # Redirect every settings read/write into a throwaway directory before any test
 # can call Settings.load/save. Tests drive real settings-writing code paths, and
@@ -30,6 +31,14 @@ if _REAL_CONFIG.is_file():
 _ALLOWED_SKIP_MARKERS = ("needs_clips", "needs_msvc")
 _STRICT_SKIPS = os.environ.get("MONOCRUISE_STRICT_SKIPS", "") not in ("", "0")
 _unexpected_skips: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _restore_ui_language():
+    """Keep the process-wide display language from leaking between tests."""
+    previous = _i18n.get_language()
+    yield
+    _i18n.set_language(previous)
 
 
 def pytest_configure(config):

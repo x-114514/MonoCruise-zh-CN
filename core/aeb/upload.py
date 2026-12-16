@@ -26,6 +26,7 @@ from core.aeb.clip_triage import (
 from core.aeb.intake_policy import cached_policy, contribution_enabled, upload_blocked_reason
 from core.aeb.recorder import _TN_SOURCES
 from core.aeb.screenshot import _MAX_PX as _MAX_THUMBNAIL_PX
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -587,6 +588,16 @@ class ClipUploader:
         self._pending_notice = 0
         self._last_notice_mono = time.monotonic()
         if count == 1:
-            logger.info("AEB clip sent", extra={"popup": True})
+            logger.info(
+                "AEB clip sent",
+                extra={"popup": True, "popup_message": tr("popup.aeb_clip_sent")},
+            )
         else:
-            logger.info("%d AEB clips sent", count, extra={"popup": True})
+            logger.info(
+                "%d AEB clips sent",
+                count,
+                extra={
+                    "popup": True,
+                    "popup_message": tr("popup.aeb_clips_sent", count=count),
+                },
+            )

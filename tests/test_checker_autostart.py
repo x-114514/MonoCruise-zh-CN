@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 import checker.ets2_checker as ets2_checker
 from core import checker_status
 from core.settings import Settings
+from shared.i18n import tr
 from ui.main_window.settings_panel import SettingsPanel
 
 
@@ -100,7 +101,7 @@ def test_toggle_is_greyed_out_without_the_checker(qapp, monkeypatch):
         assert not p.chk_autostart.isEnabled()
         assert not p.chk_autostart.isChecked()
         assert p._autostart_subtext.isVisibleTo(p)
-        assert "installation config" in p._autostart_subtext.text()
+        assert p._autostart_subtext.text() == tr("settings.autostart_limited")
         # Greying out must not rewrite the stored setting.
         assert Settings.instance().autostart_variable is True
     finally:

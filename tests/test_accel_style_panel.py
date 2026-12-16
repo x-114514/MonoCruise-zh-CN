@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from core.longitudinal.accel_envelope import PROFILE_LABELS
 from core.settings import Settings
+from shared.i18n import tr
 from ui.main_window.settings_panel import SettingsPanel
 
 
@@ -47,17 +48,17 @@ def _row_hidden(p) -> bool:
 def test_dropdown_offers_every_profile(panel):
     p, _ = panel
     values = [p.opt_accel_style.itemText(i) for i in range(p.opt_accel_style.count())]
-    assert values == list(PROFILE_LABELS)
+    assert values == [tr(f"accent.{label}") for label in PROFILE_LABELS]
 
 
 def test_dropdown_starts_on_the_saved_profile(panel):
     p, _ = panel
-    assert p.opt_accel_style.currentText() == "Normal"
+    assert p.opt_accel_style.currentText() == tr("accent.Normal")
 
 
 def test_selecting_a_profile_writes_the_setting(panel):
     p, settings = panel
-    p.opt_accel_style.setCurrentText("Sport")
+    p.opt_accel_style.setCurrentText(tr("accent.Sport"))
     assert settings.cc_accel_profile == "Sport"
 
 
@@ -77,7 +78,7 @@ def test_bulk_reload_repaints_the_dropdown_without_echoing(panel):
     p, settings = panel
     settings.cc_accel_profile = "Efficiency"
     p.apply_settings(settings)
-    assert p.opt_accel_style.currentText() == "Efficiency"
+    assert p.opt_accel_style.currentText() == tr("accent.Efficiency")
     assert settings.cc_accel_profile == "Efficiency"
 
 
@@ -85,4 +86,4 @@ def test_a_junk_stored_profile_falls_back_in_the_widget(panel):
     p, settings = panel
     settings.cc_accel_profile = "ludicrous"
     p.apply_settings(settings)
-    assert p.opt_accel_style.currentText() == "Normal"
+    assert p.opt_accel_style.currentText() == tr("accent.Normal")

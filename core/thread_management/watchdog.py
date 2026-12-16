@@ -12,6 +12,7 @@ from typing import Callable, TYPE_CHECKING
 
 from core.thread_management.base_thread import BaseThread
 from core.thread_management.registry    import registry
+from shared.i18n import tr
 
 if TYPE_CHECKING:
     pass
@@ -147,7 +148,14 @@ class Watchdog(BaseThread):
                     logger.error(
                         "%s froze and couldn't restart.\nRestart MonoCruise or contact a developer.",
                         _log_name(thread.name),
-                        extra={"popup": True},
+                        extra={
+                            "popup": True,
+                            "popup_title": tr("popup.title.error"),
+                            "popup_message": tr(
+                                "popup.component_frozen",
+                                name=_log_name(thread.name),
+                            ),
+                        },
                     )
                     thread.stop(force=True)
                 continue
@@ -156,7 +164,14 @@ class Watchdog(BaseThread):
                     logger.warning(
                         "%s has frozen.\nRestarting now...",
                         _log_name(thread.name),
-                        extra={"popup": True},
+                        extra={
+                            "popup": True,
+                            "popup_title": tr("popup.title.warning"),
+                            "popup_message": tr(
+                                "popup.component_restarting",
+                                name=_log_name(thread.name),
+                            ),
+                        },
                 )
 
             if not getattr(self, "_auto_restart", True):
@@ -173,13 +188,24 @@ class Watchdog(BaseThread):
                 if len(pending) > 1:
                     logger.warning(
                         "Some threads are running below 70%% of their target FPS.",
-                        extra={"popup": True},
+                        extra={
+                            "popup": True,
+                            "popup_title": tr("popup.title.warning"),
+                            "popup_message": tr("popup.low_fps_many"),
+                        },
                     )
                 else:
                     logger.warning(
                         "%s is running below 70%% of its target FPS.",
                         _log_name(pending[0]),
-                        extra={"popup": True},
+                        extra={
+                            "popup": True,
+                            "popup_title": tr("popup.title.warning"),
+                            "popup_message": tr(
+                                "popup.low_fps_one",
+                                name=_log_name(pending[0]),
+                            ),
+                        },
                     )
                 for n in pending:
                     self._low_fps_warned_at[n] = now
@@ -196,7 +222,11 @@ class Watchdog(BaseThread):
             )
             logger.critical(
                 "Internal error: component can't restart. Please contact a developer.",
-                extra={"popup": True},
+                extra={
+                    "popup": True,
+                    "popup_title": tr("popup.title.critical"),
+                    "popup_message": tr("popup.internal_error"),
+                },
             )
             dead.healthy = False
             return

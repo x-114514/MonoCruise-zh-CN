@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel
 
 from core.thread_management.registry import registry
 from core.settings import Settings
+from shared.i18n import tr
 
 from ui.main_window.constants import (
     CONNECTED_COLOR,
@@ -184,11 +185,11 @@ class BannerWidget(QFrame):
     def _state_text(self, state: BannerState) -> str:
         if state == BannerState.WAITING:
             if self._update_ready:
-                return "Update available, open settings"
-            return f"Waiting for {self._game_name()}"
+                return tr("status.update_available")
+            return tr("status.waiting", game=self._game_name())
         if state == BannerState.CONNECTED:
-            return f"Connected to {self._game_name()}"
-        return "Connection lost to pedals"
+            return tr("status.connected", game=self._game_name())
+        return tr("status.lost")
 
     def _refresh_label_text(self) -> None:
         if self._state == BannerState.WAITING and self._dot_count > 0:

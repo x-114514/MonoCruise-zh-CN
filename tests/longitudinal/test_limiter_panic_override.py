@@ -11,6 +11,7 @@ import pytest
 from core.cruise_control_thread.thread import CruiseControlThread
 from core.longitudinal.limiter_override import LimiterPanicOverride
 from core.settings import Settings
+from shared.i18n import tr
 from core.thread_management.registry import registry
 from tests.longitudinal.harness import FakeThread, pedal_data, sending_data, telemetry_data
 
@@ -276,7 +277,9 @@ def test_orchestrator_blip_drops_the_bid_and_restores_on_slowing(limiter_rig, mo
     _advance(thread, clock, 0.05)
     assert thread._limiter_panic.overridden is False
     assert thread.data.active_controller == "limiter"
-    assert popups == [("Limiter bypassed", "Slow down to restore", "w", 2)]
+    assert popups == [
+        (tr("popup.limiter_bypassed"), tr("popup.limiter_bypassed_body"), "w", 2)
+    ]
 
 
 def test_orchestrator_blip_in_cruise_mode_drops_cc_without_disabling_it(monkeypatch):

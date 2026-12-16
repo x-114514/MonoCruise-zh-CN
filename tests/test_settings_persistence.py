@@ -140,6 +140,27 @@ def test_update_channel_is_normalised_on_load(cfg, stored, expected):
     assert Settings.update_channel == expected
 
 
+def test_ui_language_round_trips_and_defaults_to_chinese(cfg):
+    primary, _ = cfg
+    Settings.save(values={"ui_language": "en"}, force=True)
+    Settings.instance().ui_language = "zh_CN"
+    Settings.load()
+    assert Settings.ui_language == "en"
+
+    data = json.loads(primary.read_text(encoding="utf-8"))
+    data.pop("ui_language")
+    _write(primary, data)
+    Settings.load()
+    assert Settings.ui_language == "zh_CN"
+
+
+def test_invalid_ui_language_falls_back_to_chinese(cfg):
+    primary, _ = cfg
+    _write(primary, {"ui_language": "klingon"})
+    Settings.load()
+    assert Settings.ui_language == "zh_CN"
+
+
 def test_saving_polling_rate_notifies_running_threads(cfg):
     class _Worker:
         name = "polling_rate_probe"

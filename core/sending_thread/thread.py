@@ -15,6 +15,7 @@ from core.thread_management.base_thread import BaseThread, ThreadData
 from core.thread_management.registry import registry
 from core.settings import Settings
 from core.telemetry_thread.thread import grip_debug_fields
+from shared.i18n import tr
 
 from core.aeb.calibration import DEFAULT as _AEB_CAL
 
@@ -720,7 +721,10 @@ class SendingThread(BaseThread):
                         logger.warning(
                             "Auto neutral: the game did not accept the "
                             "neutral shift; feature paused",
-                            extra={"popup": True},
+                            extra={
+                                "popup": True,
+                                "popup_message": tr("popup.neutral_paused"),
+                            },
                         )
                 else:
                     self._autoneutral_retries += 1
@@ -751,7 +755,10 @@ class SendingThread(BaseThread):
                 logger.warning(
                     "Auto neutral: the game did not accept the drive shift; "
                     "shift back manually. Feature paused",
-                    extra={"popup": True},
+                    extra={
+                        "popup": True,
+                        "popup_message": tr("popup.neutral_manual"),
+                    },
                 )
             return
         if gear != 0:

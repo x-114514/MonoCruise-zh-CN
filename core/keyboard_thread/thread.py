@@ -29,7 +29,9 @@ class KeyboardThreadData(ThreadData):
     # from the OS hook so a tap shorter than a consumer's tick still counts.
     key_press_counts: dict = field(default_factory=dict, repr=False)
     capture_active: bool = False
+    capture_mode: str = "single"
     capture_event: str | None = None  # capitalized key name when captured, e.g. "A", "Space"
+    capture_held_bindings: tuple = ()
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
@@ -76,7 +78,7 @@ class KeyboardThread(BaseThread):
 
     def _refresh_watched_keys(self) -> None:
         """Track only the keys bound to CC buttons."""
-        from core.input_bindings import migrate_binding
+        from core.input_bindings import binding_members, migrate_binding
         from core.settings import Settings
 
         keys: set[str] = set()
@@ -88,8 +90,9 @@ class KeyboardThread(BaseThread):
                 b = migrate_binding(getattr(Settings, name, None))
             except Exception:
                 continue
-            if b and b.get("source") == "keyboard" and b.get("code"):
-                keys.add(str(b["code"]).capitalize())
+            for member in binding_members(b):
+                if member.get("source") == "keyboard" and member.get("code"):
+                    keys.add(str(member["code"]).capitalize())
         self._watched_keys = keys
 
     def _install_press_counter(self) -> None:
@@ -139,15 +142,30 @@ class KeyboardThread(BaseThread):
             return
         with self.data._lock:
             self.data.capture_active = True
+            self.data.capture_mode = "single"
             self.data.capture_event = None
+            self.data.capture_held_bindings = ()
         self._install_capture_hook()
+
+    def start_chord_capture(self) -> None:
+        """Stream currently held keys, including Ctrl/Shift/Alt, without suppression."""
+        if not _keyboard_available:
+            return
+        with self.data._lock:
+            self.data.capture_active = True
+            self.data.capture_mode = "chord"
+            self.data.capture_event = None
+            self.data.capture_held_bindings = ()
+        self._install_chord_capture_hook()
 
     def cancel_capture(self) -> None:
         """Abort capture without saving anything."""
         self._remove_capture_hook()
         with self.data._lock:
             self.data.capture_active = False
+            self.data.capture_mode = "single"
             self.data.capture_event = None
+            self.data.capture_held_bindings = ()
 
     def consume_capture(self) -> str | None:
         """Read + clear the captured key name. Returns None if nothing was captured."""
@@ -156,6 +174,8 @@ class KeyboardThread(BaseThread):
             ev = self.data.capture_event
             self.data.capture_event = None
             self.data.capture_active = False
+            self.data.capture_mode = "single"
+            self.data.capture_held_bindings = ()
             return ev
 
     def _install_capture_hook(self) -> None:
@@ -195,4 +215,40 @@ class KeyboardThread(BaseThread):
             except Exception:
                 pass
         self._capture_hook = None
+
+    def _install_chord_capture_hook(self) -> None:
+        self._remove_capture_hook()
+        if not _keyboard_available or _kb is None:
+            return
+        data = self.data
+        down: set[str] = set()
+
+        def _on_event(event) -> None:
+            name = getattr(event, "name", None)
+            if not name:
+                return
+            key = str(name).capitalize()
+            if key in {"Esc", "Escape"} and getattr(event, "event_type", None) == "down":
+                with data._lock:
+                    data.capture_active = False
+                    data.capture_event = None
+                    data.capture_held_bindings = ()
+                return
+            if key.casefold() in {"win", "windows"}:
+                return
+            if getattr(event, "event_type", None) == "down":
+                down.add(key)
+            else:
+                down.discard(key)
+            with data._lock:
+                if data.capture_active and data.capture_mode == "chord":
+                    data.capture_held_bindings = tuple(
+                        {"source": "keyboard", "code": value}
+                        for value in sorted(down, key=str.casefold)
+                    )
+
+        try:
+            self._capture_hook = _kb.hook(_on_event, suppress=False)
+        except Exception:
+            logger.debug("failed to install chord capture hook", exc_info=True)
 

@@ -11,8 +11,9 @@ from typing import Dict
 from core.thread_management.base_thread import BaseThread, ThreadData
 from core.thread_management.registry import registry
 from core.settings import Settings
-from core.input_bindings import joystick_guid_vid_pid, migrate_binding
+from core.input_bindings import binding_members, joystick_guid_vid_pid, migrate_binding
 from core.button_device_thread.hid_descriptor import ButtonLayout, read_button_layout
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,10 @@ class ButtonDeviceThreadData(ThreadData):
 
     # Capture API (used by the settings panel button-assignment flow).
     capture_active: bool = False
+    capture_mode: str = "single"
     # ("button_device", vid_pid, button_id, label, device_name) when captured
     capture_event: object = None
+    capture_held_bindings: tuple = ()
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
@@ -226,7 +229,14 @@ class ButtonDeviceThread(BaseThread):
         self._read_ok.discard(vid_pid)
 
         if was_working or not self._still_enumerated(vid_pid):
-            logger.warning("Button device %r disconnected", name, extra={"popup": True})
+            logger.warning(
+                "Button device %r disconnected",
+                name,
+                extra={
+                    "popup": True,
+                    "popup_message": tr("popup.device_disconnected", name=name),
+                },
+            )
             self._reconnect_deadlines[vid_pid] = time.monotonic() + _RECONNECT_INTERVAL
             return
         # Present but unreadable (no input reports, or held by another
@@ -236,7 +246,10 @@ class ButtonDeviceThread(BaseThread):
             logger.warning(
                 "Button device %r cannot be read: reassign its cruise control buttons",
                 name,
-                extra={"popup": True},
+                extra={
+                    "popup": True,
+                    "popup_message": tr("popup.device_unreadable", name=name),
+                },
             )
         self._reconnect_deadlines[vid_pid] = time.monotonic() + _UNREADABLE_RETRY_S
 
@@ -344,8 +357,9 @@ class ButtonDeviceThread(BaseThread):
                 b = migrate_binding(getattr(Settings, name))
             except Exception:
                 continue
-            if b and b.get("source") == "button_device" and b.get("vid_pid"):
-                out.append((name, b))
+            for member in binding_members(b):
+                if member.get("source") == "button_device" and member.get("vid_pid"):
+                    out.append((name, member))
         return out
 
     def _check_bindings(self, vid_pid: str) -> None:
@@ -366,7 +380,13 @@ class ButtonDeviceThread(BaseThread):
             logger.warning(
                 "A cruise control button is bound to a pedal or axis on %r: reassign it",
                 self._device_names.get(vid_pid, vid_pid),
-                extra={"popup": True},
+                extra={
+                    "popup": True,
+                    "popup_message": tr(
+                        "popup.axis_binding_invalid",
+                        name=self._device_names.get(vid_pid, vid_pid),
+                    ),
+                },
             )
             return
 
@@ -387,13 +407,25 @@ class ButtonDeviceThread(BaseThread):
         """Enable capture mode: the loop scans all HID devices for a press."""
         with self.data._lock:
             self.data.capture_active = True
+            self.data.capture_mode = "single"
             self.data.capture_event = None
+            self.data.capture_held_bindings = ()
+
+    def start_chord_capture(self) -> None:
+        """Continuously publish read-only HID button states for chord recording."""
+        with self.data._lock:
+            self.data.capture_active = True
+            self.data.capture_mode = "chord"
+            self.data.capture_event = None
+            self.data.capture_held_bindings = ()
 
     def cancel_capture(self) -> None:
         """Abort capture; the loop closes scan devices on its next tick."""
         with self.data._lock:
             self.data.capture_active = False
+            self.data.capture_mode = "single"
             self.data.capture_event = None
+            self.data.capture_held_bindings = ()
 
     def consume_capture(self) -> tuple | None:
         """Pop capture_event tuple or None; clears capture state."""
@@ -401,6 +433,8 @@ class ButtonDeviceThread(BaseThread):
             ev = self.data.capture_event
             self.data.capture_event = None
             self.data.capture_active = False
+            self.data.capture_mode = "single"
+            self.data.capture_held_bindings = ()
             return ev
 
     # Capture internals (loop thread only)
@@ -456,6 +490,31 @@ class ButtonDeviceThread(BaseThread):
                 logger.debug("capture read failed for %s", vid_pid, exc_info=True)
 
         in_warmup = (time.monotonic() - self._capture_started_ts) < _CAPTURE_WARMUP_S
+        with self.data._lock:
+            chord_mode = self.data.capture_mode == "chord"
+        if chord_mode:
+            held_bindings = []
+            for vid_pid, bits in merged.items():
+                name = (
+                    self._capture_scan_names.get(vid_pid)
+                    or self._device_names.get(vid_pid, vid_pid)
+                )
+                for button_id, held in bits.items():
+                    if held:
+                        held_bindings.append({
+                            "source": "button_device",
+                            "vid_pid": vid_pid,
+                            "button_id": button_id,
+                            "label": f"button {button_id}",
+                            "device_name": name,
+                        })
+            with self.data._lock:
+                if self.data.capture_active and self.data.capture_mode == "chord":
+                    self.data.capture_held_bindings = tuple(held_bindings)
+            self._capture_prev_bits = {
+                vp: dict(bits) for vp, bits in merged.items()
+            }
+            return
 
         # Hold-confirm the current candidate before looking for new presses.
         if self._capture_candidate is not None:

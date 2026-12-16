@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from core.cruise_control_thread.acc_distance import AccDistanceButtons
+from core.cruise_control_thread.driver_feedback import emit_popup, log_popup
 from core.cruise_control_thread.press_counter import PressCounter
 from core.cruise_control_thread.road_limit import RoadLimit
 from core.longitudinal.acc import AdaptiveCruiseController
@@ -20,6 +21,7 @@ from core.settings import Settings
 from core.speed_units import quantize_speed_kmh, step_setpoint_kmh, uses_mph
 from core.thread_management.base_thread import BaseThread, ThreadData
 from core.thread_management.registry import registry
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -161,11 +163,11 @@ class CruiseControlThread(BaseThread):
                     if now - self._last_block_msg_mono > 2.0:
                         self._last_block_msg_mono = now
                         if tel["park_brake"]:
-                            logger.info("Cannot engage with parking brake on", extra={"popup": True})
+                            log_popup(logger, "info", "Cannot engage with parking brake on", "popup.parking_brake")
                         elif tel["gear_dashboard"] < 0:
-                            logger.info("Can only engage in drive", extra={"popup": True})
+                            log_popup(logger, "info", "Can only engage in drive", "popup.drive_only")
                         else:
-                            logger.info("Retarder/engine brake enabled", extra={"popup": True})
+                            log_popup(logger, "info", "Retarder/engine brake enabled", "popup.retarder_brake")
 
             if any((cc_dec, cc_inc, cc_start)):
                 logger.debug(
@@ -197,10 +199,7 @@ class CruiseControlThread(BaseThread):
                     if cc_dec or cc_inc or cc_start:
                         if now - self._last_assign_warn_mono > 2.0:
                             self._last_assign_warn_mono = now
-                            logger.info(
-                                "Please assign all cruise control buttons in the settings",
-                                extra={"popup": True},
-                            )
+                            log_popup(logger, "info", "Please assign all cruise control buttons in the settings", "popup.assign_cc_buttons")
                     self._presses.discard()
                 else:
                     self._tick_button_fsm(tel, now, cc_dec, cc_inc, cc_start)
@@ -461,7 +460,7 @@ class CruiseControlThread(BaseThread):
         cooldown_ok = (ctx.now - self._last_neutral_gas_popup_mono) >= _CC_NEUTRAL_GAS_POPUP_COOLDOWN_S
         if cut_gas and dwell_ok and cooldown_ok:
             self._last_neutral_gas_popup_mono = ctx.now
-            logger.info("CC can't accelerate in neutral", extra={"popup": True})
+            log_popup(logger, "info", "CC can't accelerate in neutral", "popup.cc_neutral_accel")
 
         return cc_out, acc_out
 
@@ -686,9 +685,9 @@ class CruiseControlThread(BaseThread):
         ):
             cc.disable()
             if ctx.park_brake:
-                logger.info("Cannot engage with parking brake on", extra={"popup": True})
+                log_popup(logger, "info", "Cannot engage with parking brake on", "popup.parking_brake")
             else:
-                logger.info("Can only engage in drive", extra={"popup": True})
+                log_popup(logger, "info", "Can only engage in drive", "popup.drive_only")
 
         if cc.enabled:
             crash_event = (
@@ -702,10 +701,11 @@ class CruiseControlThread(BaseThread):
                 self._cc_disarm_pending_until = 0.0
                 label = "ACC" if Settings.acc_enabled else "CC"
                 logger.info(f"{label} disabled for safety\ntap set/+ to resume")
-                # Imported lazily: keeps this module importable without Qt.
-                from ui.popup.popup_window import PopupWindow
-                PopupWindow.emit(
-                    f"{label} disabled", "disabled for safety\ntap set/+ to resume", "w",
+                emit_popup(
+                    "popup.system_disabled",
+                    "popup.system_disabled_body",
+                    "w",
+                    system=label,
                 )
         else:
             self._cc_disarm_pending_until = 0.0
@@ -726,11 +726,9 @@ class CruiseControlThread(BaseThread):
             )
         if self._limiter_panic.overridden and not was:
             logger.info("Speed limiter bypassed")
-            # Lazy import: this module stays importable without Qt.
-            from ui.popup.popup_window import PopupWindow
-            PopupWindow.emit(
-                "Limiter bypassed",
-                "Slow down to restore",
+            emit_popup(
+                "popup.limiter_bypassed",
+                "popup.limiter_bypassed_body",
                 "w",
                 priority=2,
             )

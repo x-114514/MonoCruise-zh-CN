@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+from shared.i18n import tr
 
 if TYPE_CHECKING:
     from ui.popup.popup_window import PopupWindow
@@ -20,12 +21,12 @@ class PopupLogHandler(logging.Handler):
         logging.DEBUG:    "n",
     }
 
-    _LEVEL_TO_TITLE: dict[int, str] = {
-        logging.CRITICAL: "Critical Error",
-        logging.ERROR:    "Error",
-        logging.WARNING:  "Warning",
-        logging.INFO:     "Notice",
-        logging.DEBUG:    "Notice",
+    _LEVEL_TO_TITLE_KEY: dict[int, str] = {
+        logging.CRITICAL: "popup.title.critical",
+        logging.ERROR:    "popup.title.error",
+        logging.WARNING:  "popup.title.warning",
+        logging.INFO:     "popup.title.notice",
+        logging.DEBUG:    "popup.title.notice",
     }
 
     @staticmethod
@@ -77,8 +78,13 @@ class PopupLogHandler(logging.Handler):
         try:
             msg_type = self._LEVEL_TO_TYPE.get(record.levelno, "e")
             source_name = self._friendly_source_name(record.name)
-            title = f"{source_name} {self._LEVEL_TO_TITLE.get(record.levelno, 'Error')}"
-            body = record.getMessage()
+            level_title = tr(
+                self._LEVEL_TO_TITLE_KEY.get(record.levelno, "popup.title.error")
+            )
+            title = getattr(
+                record, "popup_title", f"{source_name} {level_title}"
+            )
+            body = getattr(record, "popup_message", record.getMessage())
             priority = self._priority_for(record)
             
             self._popup.emit_message(

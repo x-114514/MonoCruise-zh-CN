@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from shared.dropdown import Dropdown
+from shared.i18n import tr
 from ui.main_window.constants import (
     BG_COLOR,
     FIELD_ROW_HEIGHT,
@@ -313,7 +314,7 @@ class BindButton(QPushButton):
         super().__init__()
         self.setObjectName("bindButton")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._binding_text = "None"
+        self._binding_text = tr("common.none")
         self._is_none = True
         self._state = "idle"
         self._hovered = False
@@ -341,10 +342,15 @@ class BindButton(QPushButton):
             self.setText(text)
         self._apply_properties()
 
+    def set_live_text(self, text: str) -> None:
+        """Replace the visible prompt while capture is still active."""
+        if self._state == "configuring":
+            self.setText(text)
+
     def set_configuring(self, configuring: bool) -> None:
         if configuring:
             self._state = "configuring"
-            self.setText(self._CONFIGURING_TEXT)
+            self.setText(tr("settings.bind_listening"))
         else:
             if self._state != "configuring":
                 return

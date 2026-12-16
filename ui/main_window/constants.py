@@ -45,6 +45,8 @@ REINSTALL_COLOR       = "#8B5000"
 REINSTALL_HOVER       = "#A86200"
 DANGER_BUTTON_COLOR   = "#8B1A1A"
 DANGER_BUTTON_HOVER   = "#A82020"
+MAINTENANCE_COLOR     = "#3A6B4D"
+MAINTENANCE_HOVER     = "#4A8060"
 
 # Border radii  (change individually as desired)
 RADIUS_BANNER         = 5   # BannerWidget (top status bar)
@@ -62,7 +64,7 @@ SUBTEXT_GAP_BOTTOM = 4
 
 # Font families
 FONT_FAMILY = "Segoe UI"
-FONT_FAMILY_FALLBACK = "Helvetica Neue"
+FONT_FAMILY_FALLBACK = "Microsoft YaHei UI"
 FONT_SIZE = 13
 
 # Centralised QSS
@@ -73,6 +75,14 @@ QWidget {{
     color: {TEXT_COLOR};
     font-family: "{FONT_FAMILY}", "{FONT_FAMILY_FALLBACK}";
     font-size: {FONT_SIZE}px;
+}}
+
+QToolTip {{
+    background-color: #242424;
+    color: #f2f2f2;
+    border: 1px solid #777777;
+    border-radius: 4px;
+    padding: 5px 7px;
 }}
 
 QLabel {{
@@ -87,6 +97,11 @@ QLabel#subtext {{
     color: {SUBTEXT_COLOR};
     font-size: 11px;
     margin-bottom: {SUBTEXT_GAP_BOTTOM}px;
+}}
+QLabel#subtext[bindingHint="true"] {{
+    color: {TEXT_COLOR};
+    font-weight: bold;
+    margin-top: 2px;
 }}
 
 QLabel#sectionHeader {{
@@ -275,6 +290,20 @@ QPushButton#bindButton[bindState="configuring"] {{
 QPushButton#bindButton[bindState="held"] {{
     border-color: {KEY_ON_COLOR};
 }}
+QPushButton#comboButton {{
+    background-color: {BG_COLOR};
+    color: {TEXT_COLOR};
+    border: 2px solid {SETTINGS_COLOR};
+    border-radius: {RADIUS_INPUT}px;
+    padding: 3px 4px;
+    font-size: {FONT_SIZE}px;
+}}
+QPushButton#comboButton:hover {{
+    background-color: {BIND_HOVER_BG};
+}}
+QPushButton#comboButton:pressed {{
+    background-color: {BUTTON_HOVER};
+}}
 
 /* Unassign: standard primary-blue action button; red only while armed. */
 QPushButton#unassignButton {{
@@ -288,6 +317,15 @@ QPushButton#unassignButton[armed="true"] {{
 }}
 QPushButton#unassignButton[armed="true"]:hover {{
     background-color: {DANGER_BUTTON_HOVER};
+}}
+
+QPushButton#maintenanceButton {{
+    background-color: {MAINTENANCE_COLOR};
+    font-weight: bold;
+    padding: 6px 10px;
+}}
+QPushButton#maintenanceButton:hover {{
+    background-color: {MAINTENANCE_HOVER};
 }}
 
 QCheckBox {{

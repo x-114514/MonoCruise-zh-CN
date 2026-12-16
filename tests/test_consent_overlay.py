@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from ui.main_window.constants import WINDOW_HEIGHT, WINDOW_WIDTH
 from ui.main_window.consent_overlay import _BODY_HEIGHT, CONSENT_MARKDOWN, ConsentOverlay
+from shared.i18n import tr
 
 
 @pytest.fixture(scope="module")
@@ -144,7 +145,7 @@ def test_an_unreadable_document_cannot_be_accepted_blindly(host, qapp, tmp_path)
     """A missing file must not silently present an empty, instantly-acceptable page."""
     ov = ConsentOverlay(host, markdown_path=str(tmp_path / "gone.md"), on_accept=lambda _s: None)
     qapp.processEvents()
-    assert "could not be loaded" in ov._body.toPlainText()
+    assert tr("consent.load_failed") in ov._body.toPlainText()
 
 
 def test_body_uses_full_preferred_height_when_the_window_is_tall(host, tmp_path, qapp):

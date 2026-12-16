@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -242,7 +243,11 @@ class BaseThread:
                 )
                 log.critical(
                     "A component failed to start. Restart MonoCruise or contact a developer.",
-                    extra={"popup": True},
+                    extra={
+                        "popup": True,
+                        "popup_title": tr("popup.title.critical"),
+                        "popup_message": tr("popup.component_start_failed"),
+                    },
                 )
                 self.running = False
                 self.healthy = False
@@ -274,7 +279,11 @@ class BaseThread:
                         )
                         log.critical(
                             "A process keeps crashing. Restart MonoCruise or contact a developer.",
-                            extra={"popup": True},
+                            extra={
+                                "popup": True,
+                                "popup_title": tr("popup.title.critical"),
+                                "popup_message": tr("popup.process_crashing"),
+                            },
                         )
                         self.running = False
                         break
@@ -290,7 +299,13 @@ class BaseThread:
                         log.error(
                             "Thread '%s' crashed.\nRestarting now...",
                             self.name,
-                            extra={"popup": True},
+                            extra={
+                                "popup": True,
+                                "popup_title": tr("popup.title.error"),
+                                "popup_message": tr(
+                                    "popup.thread_restarting", name=self.name
+                                ),
+                            },
                         )
                     self.running = False
                     break

@@ -29,7 +29,7 @@ TEXT_PRIMARY = "#ffffff"
 TEXT_SECONDARY = "#b0b0b0"
 
 # Font
-FONT_FAMILY = "Inter, Sans-serif"
+FONT_FAMILY = "Inter, Microsoft YaHei UI, Sans-serif"
 
 # Dropdown widget lives in shared/dropdown.py; min field widths for updater layout only.
 DROPDOWN_MIN_WIDTH_VERSION = 190

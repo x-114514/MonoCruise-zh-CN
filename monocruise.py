@@ -70,6 +70,8 @@ from PySide6.QtCore import QTimer
 
 from core.settings import Settings, CONFIG_PATH
 from core.version import __version__
+from shared.build_flavor import AUTO_UPDATES_LOCKED
+from shared.i18n import set_language, tr
 from core.thread_management.registry import registry
 from core.thread_management.watchdog import Watchdog
 from core.thread_management.monitor  import Monitor
@@ -87,6 +89,10 @@ from core.acc.thread import ACCThread
 from core.aeb.debug_window import AEBDebugWindow
 
 from ui.main_window import create_main_window
+from ui.main_window.combo_hint import (
+    show_combo_hint_once,
+    show_translation_update_hint_once,
+)
 from ui.popup.popup_window import PopupWindow
 
 # Path redaction
@@ -253,6 +259,7 @@ def main() -> None:
 
     settings = Settings()
     settings.load()
+    set_language(settings.ui_language)
     _configure_logging()
     log = logging.getLogger("main")
     log.info("starting: debug=%s", settings.debug)
@@ -306,9 +313,8 @@ def main() -> None:
         except Exception:
             log.exception("SDK auto-install failed")
             PopupWindow.emit(
-                "Game plugin",
-                "MonoCruise could not install the game plugin. Open settings "
-                "and use Reinstall SDK.",
+                tr("popup.plugin_install_failed_title"),
+                tr("popup.plugin_install_failed"),
                 "w",
                 duration_ms=9000,
             )
@@ -328,25 +334,24 @@ def main() -> None:
                     ", ".join(r.game_type.upper() for r in cleaned),
                 )
                 PopupWindow.emit(
-                    "Old game plugin disabled",
-                    f"MonoCruise found a plugin from an older version for {games} and "
-                    f"disabled it. Restart the game to activate pedal control.",
+                    tr("popup.old_plugin"),
+                    tr("popup.old_plugin_body", games=games),
                     "c",
                     duration_ms=9000,
                 )
             elif all(is_own(name) for r in changed for name in r.installed):
                 log.info("SDK auto-install: installed MonoCruise's TruckersMP plugin for %s", games)
                 PopupWindow.emit(
-                    "TruckersMP plugin installed",
-                    f"{games}\nactive after game restart",
+                    tr("popup.tmp_plugin"),
+                    tr("popup.tmp_plugin_body", games=games),
                     "c",
                     duration_ms=9000,
                 )
             else:
                 log.info("SDK auto-install: installed the plugin for %s", games)
                 PopupWindow.emit(
-                    "Game plugins installed",
-                    f"{games}\nactive after game restart",
+                    tr("popup.plugins_installed"),
+                    tr("popup.tmp_plugin_body", games=games),
                     "c",
                     duration_ms=9000,
                 )
@@ -354,9 +359,8 @@ def main() -> None:
             games = ", ".join(r.game_type.upper() for r in deferred)
             log.info("SDK auto-install: update deferred, %s is running", games)
             PopupWindow.emit(
-                "Game plugin update pending",
-                f"{games} is running an outdated plugin. Close the game, then use "
-                f"Reinstall SDK in settings to finish updating.",
+                tr("popup.plugins_pending"),
+                tr("popup.plugins_pending_body", games=games),
                 "n",
                 duration_ms=9000,
             )
@@ -366,9 +370,8 @@ def main() -> None:
             games = ", ".join(r.game_type.upper() for r in failed)
             log.warning("SDK auto-install failed for %s", games)
             PopupWindow.emit(
-                "Game plugin install failed",
-                f"MonoCruise could not install the game plugin for {games}. Open "
-                f"settings and use Reinstall SDK.",
+                tr("popup.plugin_failed"),
+                tr("popup.plugin_failed_body", games=games),
                 "w",
                 duration_ms=9000,
             )
@@ -380,9 +383,8 @@ def main() -> None:
         )
         log.warning("SDK check: %s", detail)
         PopupWindow.emit(
-            "Unsupported game version",
-            f"{detail}. Adaptive cruise control and emergency braking will not "
-            f"see other vehicles until a matching plugin is available.",
+            tr("popup.unsupported"),
+            tr("popup.unsupported_body", detail=detail),
             "e",
             duration_ms=12000,
         )
@@ -416,16 +418,19 @@ def main() -> None:
             return  # already prompted recently; banner + tint still signal it
         mark_popup_shown()
         PopupWindow.emit(
-            "Update available",
-            f"MonoCruise {result.latest_version} is ready. Open settings to update.",
+            tr("popup.update_available"),
+            tr("popup.update_available_body", version=result.latest_version),
             "n",
             duration_ms=8000,
         )
 
-    try:
-        start_update_check(_on_update_result)
-    except Exception:
-        log.debug("could not start update check", exc_info=True)
+    if AUTO_UPDATES_LOCKED:
+        log.info("official update check disabled for localized build")
+    else:
+        try:
+            start_update_check(_on_update_result)
+        except Exception:
+            log.debug("could not start update check", exc_info=True)
 
     # Clip-contribution intake policy. No-op unless the user opted in, so a
     # machine that never ticked the box makes no request (see core/aeb/README.md).
@@ -442,6 +447,8 @@ def main() -> None:
     window.window_closed.connect(lambda: (_stop_all(), app.quit()))
     # Early minimized taskbar presence (checker launches); final visibility from telemetry poll.
     window.apply_startup_visibility()
+    show_translation_update_hint_once(settings)
+    show_combo_hint_once(settings)
 
     # Pedal visualization bar (shows aforward/abackward + em_stop; lives on main thread)
     _visualization_bar = create_visualization_bar()

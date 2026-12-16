@@ -15,6 +15,7 @@ from dataclasses import MISSING, dataclass, field
 from pathlib     import Path
 
 from core.thread_management.registry import registry
+from shared.i18n import DEFAULT_LANGUAGE, normalize_language
 
 # Frozen build: config.json lives next to the exe (updater expects that path).
 if getattr(sys, "frozen", False):
@@ -68,6 +69,10 @@ class Settings(metaclass=_SingletonMeta):
     # General settings
     debug: bool = False
     last_game: int = 1 # 1 = ETS2, 2 = ATS
+    # Display language only. Canonical control values below stay in English.
+    ui_language: str = DEFAULT_LANGUAGE
+    combo_binding_hint_seen: bool = False
+    translation_update_hint_seen: bool = False
 
     # Update channel: "stable" (default) or "preview" (opt into prereleases).
     # The updater reads this from config.json to decide which releases to offer.
@@ -271,6 +276,14 @@ class Settings(metaclass=_SingletonMeta):
         _log.warning("invalid update_channel %r; falling back to 'stable'", value)
         return "stable"
 
+    @staticmethod
+    def _normalize_ui_language(value: object) -> str:
+        normalized = normalize_language(value)
+        if isinstance(value, str) and normalize_language(value, default="") == normalized:
+            return normalized
+        _log.warning("invalid ui_language %r; falling back to %s", value, normalized)
+        return normalized
+
     def _public_fields(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__ if not k.startswith("_")}
 
@@ -367,6 +380,8 @@ class Settings(metaclass=_SingletonMeta):
                         v = self._normalize_increment(v)
                     elif k == "update_channel":
                         v = self._normalize_channel(v)
+                    elif k == "ui_language":
+                        v = self._normalize_ui_language(v)
                     elif k == "usage_minutes":
                         try:
                             v = max(0, int(float(v)))

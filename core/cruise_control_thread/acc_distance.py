@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from core.settings import Settings
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,10 @@ class AccDistanceButtons:
                 self._last_assign_warn_mono = now
                 logger.info(
                     "Please assign the ACC distance button(s) in the settings",
-                    extra={"popup": True},
+                    extra={
+                        "popup": True,
+                        "popup_message": tr("popup.assign_acc_distance"),
+                    },
                 )
             self._reset()
             return

@@ -10,6 +10,7 @@ from pathlib import Path
 from core.aeb.clip_store import AsyncClipWriter, ClipStore
 from core.aeb.recorder import AEBClipRecorder
 from core.aeb.upload import ClipUploader
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,10 @@ def _notify_kept(path: Path) -> None:
     if not _debug:
         return
     # One user-facing confirmation per capture (plan 3.3); details to the log file.
-    logger.info("AEB clip saved", extra={"popup": True})
+    logger.info(
+        "AEB clip saved",
+        extra={"popup": True, "popup_message": tr("popup.aeb_clip_saved")},
+    )
     logger.debug("AEB clip kept: %s", path.name)
 
 

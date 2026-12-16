@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import pygame
 
+from core.chord_runtime import ChordGate, NO_CHORD, update_chord_button
 from core.thread_management.base_thread import BaseThread, ThreadData
 from core.thread_management.registry import registry
 from core.settings import Settings
@@ -20,8 +21,14 @@ from core.input_bindings import (
     resolve_held,
     resolve_press_count,
 )
+from core.joystick_chord_capture import (
+    JoystickChordCaptureMixin,
+    collect_joystick_button_guids,
+    joystick_held_bindings,
+)
 from core.main_pedal_thread.joystick_pool import JoystickPool, pick_joystick
 from core.main_pedal_thread.pedal_axes import PedalAxes, TapDetector
+from shared.i18n import popup_extra, tr
 
 logger = logging.getLogger(__name__)
 
@@ -157,11 +164,13 @@ class MainPedalThreadData(ThreadData):
 
     # Capture API (used by the settings panel button-assignment flow).
     capture_active: bool = False
+    capture_mode: str = "single"
     # True after this thread has published all-joystick states for an active
     # See `core/main_pedal_thread/README.md`.
     joystick_capture_ready: bool = False
     # ("joystick", guid, code, label, device_name) when a joystick input captured
     capture_event: object = None
+    capture_held_bindings: tuple = ()
     # Binding dict set by the UI right after a capture is consumed: CC button
     # See `core/main_pedal_thread/README.md`.
     capture_guard: object = None
@@ -176,7 +185,7 @@ class MainPedalThreadData(ThreadData):
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
-class MainPedalThread(BaseThread):
+class MainPedalThread(JoystickChordCaptureMixin, BaseThread):
     loop_interval = 1.0 / Settings.polling_rate
     max_restarts  = 3
 
@@ -226,6 +235,7 @@ class MainPedalThread(BaseThread):
         self._button_hold_until: dict[str, float] = {}
         self._button_press_counts: dict[str, int] = {}
         self._button_source_counts: dict[str, int] = {}
+        self._chord_gates: dict[str, ChordGate] = {}
 
         # Pedal configuration flow (thread-owned):
         # guid → joystick for every connected device while config is active.
@@ -263,7 +273,7 @@ class MainPedalThread(BaseThread):
             else:
                 logger.warning(
                     "pedals not found. please reconnect or configure again.",
-                    extra={"popup": True},
+                    extra=popup_extra("popup.pedals_not_found"),
                 )
         else:
             logger.info("no joystick configured: running without pedal input")
@@ -536,38 +546,6 @@ class MainPedalThread(BaseThread):
         logger.debug("teardown complete")
 
 
-    def start_capture(self) -> None:
-        """Enable joystick capture mode: next button/hat press populates capture_event."""
-        self._joy_pool_restart = True
-        with self.data._lock:
-            self.data.capture_active = True
-            self.data.capture_event = None
-            self.data.joystick_capture_ready = False
-
-    def cancel_capture(self) -> None:
-        """Abort capture without saving anything."""
-        with self.data._lock:
-            self.data.capture_active = False
-            self.data.capture_event = None
-            self.data.joystick_capture_ready = False
-
-    def consume_capture(self) -> tuple | None:
-        """Read and clear capture event; returns (joystick, guid, code, label, name) or None."""
-        with self.data._lock:
-            ev = self.data.capture_event
-            self.data.capture_event = None
-            self.data.capture_active = False
-            self.data.joystick_capture_ready = False
-            return ev
-
-    def set_capture_guard(self, binding: object) -> None:
-        """Suppress CC button holds until the new binding is physically released."""
-        self._capture_guard_ts = time.monotonic()
-        with self.data._lock:
-            self.data.capture_guard = binding
-
-    _CAPTURE_GUARD_TIMEOUT_S = 10.0
-
     def _step_joystick_pool(self) -> bool:
         """Open a few more joysticks; True once all are open. See `core/main_pedal_thread/README.md`."""
         if self._joy_pool_restart:
@@ -770,15 +748,7 @@ class MainPedalThread(BaseThread):
 
     def _collect_button_guids(self) -> set[str]:
         """Return all unique device GUIDs referenced by current joystick button bindings."""
-        guids: set[str] = set()
-        for name in self._CC_BUTTON_NAMES:
-            raw = getattr(Settings, name)
-            b = migrate_binding(raw)
-            if b and b.get("source") == "joystick":
-                g = b.get("device_guid")
-                if g:
-                    guids.add(g)
-        return guids
+        return collect_joystick_button_guids(Settings, self._CC_BUTTON_NAMES)
 
     def _init_button_devices(self) -> None:
         """Find and init button-binding devices not yet tracked. Called at setup."""
@@ -823,7 +793,7 @@ class MainPedalThread(BaseThread):
             logger.warning(
                 "Button device %r not found: reconnect to use cruise control buttons",
                 name,
-                extra={"popup": True},
+                extra=popup_extra("popup.button_not_found", name=name),
             )
         return False
 
@@ -831,9 +801,11 @@ class MainPedalThread(BaseThread):
     def _update_joystick_states(self) -> None:
         """Read all tracked joystick button/hat states and publish them. See `core/main_pedal_thread/README.md`."""
         new_states: dict[str, dict[int, bool]] = {}
+        held_bindings: list[dict] = []
 
         with self.data._lock:
             capture_active = self.data.capture_active
+            capture_mode = self.data.capture_mode
 
         scan_done = self._sync_capture_scan_devices(capture_active)
 
@@ -877,10 +849,14 @@ class MainPedalThread(BaseThread):
                         states[base + dir_idx] = (hat_xy == xy)
 
                 new_states[guid] = states
+                if capture_active and capture_mode == "chord":
+                    held_bindings.extend(
+                        joystick_held_bindings(guid, states, button_count, js)
+                    )
 
                 # Capture: detect first 0→1 transition on any tracked device.
                 prev = self._prev_capture_states.get(guid)
-                if capture_active and prev is not None:
+                if capture_active and capture_mode == "single" and prev is not None:
                     for code, held in states.items():
                         if held and not prev.get(code, False):
                             if code < button_count:
@@ -914,6 +890,8 @@ class MainPedalThread(BaseThread):
 
         with self.data._lock:
             self.data.joystick_button_states = dict(new_states)
+            if capture_active and capture_mode == "chord":
+                self.data.capture_held_bindings = tuple(held_bindings)
             if capture_active and self.data.capture_active and scan_done:
                 # All pygame joysticks are now in joystick_button_states;
                 # HID capture can exclude them by vid:pid.
@@ -950,6 +928,14 @@ class MainPedalThread(BaseThread):
             # swallow the very first press of a button.
             self._button_press_counts.setdefault(name, 0)
             binding = getattr(Settings, name)
+            chord_held = update_chord_button(
+                self._chord_gates, name, binding, now,
+                self._button_press_counts, self._button_hold_until,
+                _BUTTON_MIN_HOLD_S,
+            )
+            if chord_held is not NO_CHORD:
+                results.append(chord_held)
+                continue
             raw = resolve_held(binding)
 
             # Prefer the source's own count: this loop can be far slower than a
@@ -981,6 +967,8 @@ class MainPedalThread(BaseThread):
         self._button_raw_prev.clear()
         self._button_hold_until.clear()
         self._button_source_counts.clear()
+        for gate in self._chord_gates.values():
+            gate.reset()
 
     def _resolve_joystick_binding(self, binding: dict) -> bool:
         """Look up the virtual button code in the current tick's joystick state snapshot."""
@@ -1050,7 +1038,7 @@ class MainPedalThread(BaseThread):
         if instance_id == self._device_instance_id:
             logger.warning(
                 "Pedals disconnected. Please reconnect.",
-                extra={"popup": True},
+                extra=popup_extra("popup.pedals_disconnected"),
             )
             with self.data._lock:
                 self.data.device_lost = True
@@ -1066,7 +1054,7 @@ class MainPedalThread(BaseThread):
                 logger.warning(
                     "Button device %r disconnected: reconnect to use cruise control buttons",
                     name,
-                    extra={"popup": True},
+                    extra=popup_extra("popup.button_disconnected", name=name),
                 )
                 self._button_devices[guid] = None
                 self._button_device_lost[guid] = True
@@ -1099,7 +1087,7 @@ class MainPedalThread(BaseThread):
                 logger.info(
                     "Button device %r reconnected",
                     name,
-                    extra={"popup": True},
+                    extra=popup_extra("popup.button_reconnected", name=name),
                 )
             except Exception:
                 logger.debug("failed to init reconnected button device %s", guid, exc_info=True)
@@ -1146,7 +1134,7 @@ class MainPedalThread(BaseThread):
                 if self._reconnect_attempt % 30 == 0:
                     logger.error(
                         "failed to reconnect after multiple attempts.\nPlease reconfigure.",
-                        extra={"popup": True},
+                        extra=popup_extra("popup.reconnect_failed"),
                     )
                 self._reconnect_state    = "attempt_wait"
                 self._reconnect_deadline = now + 0.2
@@ -1164,9 +1152,18 @@ class MainPedalThread(BaseThread):
                     self.data.device_lost = False
                 # Imported lazily: keeps this module importable without Qt.
                 from ui.popup.popup_window import PopupWindow
-                PopupWindow.emit("Pedals reconnected", "Pedals reconnected to pedals", "c", 2000)
+                PopupWindow.emit(
+                    tr("popup.pedals_reconnected"),
+                    tr("popup.pedals_reconnected_body"),
+                    "c",
+                    2000,
+                )
             except Exception as exc:
-                logger.error("reinit failed after reconnect: %s", exc, extra={"popup": True})
+                logger.error(
+                    "reinit failed after reconnect: %s",
+                    exc,
+                    extra=popup_extra("popup.reconnect_error"),
+                )
                 with self.data._lock:
                     self.data.device_lost = True
                     self.data.device_name = ""

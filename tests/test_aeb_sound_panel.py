@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from core.aeb import warning_sounds
 from core.settings import Settings
+from shared.i18n import tr
 from ui.main_window import settings_panel as panel_mod
 from ui.main_window.settings_panel import SettingsPanel
 
@@ -53,7 +54,7 @@ def test_sound_rows_follow_the_aeb_toggle(qapp):
 
 def test_picking_a_style_saves_it_without_playing_it(qapp, previews):
     host, p = _panel(aeb_on=True)
-    p.opt_aeb_sound.setCurrentText(warning_sounds.TESLA.label)
+    p.opt_aeb_sound.setCurrentText(tr(f"sound.{warning_sounds.TESLA.label}"))
     assert Settings.instance().aeb_sound == warning_sounds.TESLA.label
     assert previews == []
     p._btn_aeb_test.click()

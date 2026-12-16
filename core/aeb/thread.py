@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from core.thread_management.base_thread import BaseThread, ThreadData
 from core.thread_management.registry import registry
+from shared.i18n import tr as translate
 from core.settings import Settings
 
 from core.radar.traffic import (
@@ -2314,8 +2315,8 @@ class AEBThread(BaseThread):
                 # Imported lazily: keeps this module (and the AEB tests) Qt-free.
                 from ui.popup.popup_window import PopupWindow
                 PopupWindow.emit(
-                    "AEB intervention",
-                    "Automatic Emergency Braking intervention",
+                    translate("popup.aeb_intervention"),
+                    translate("popup.aeb_intervention_body"),
                     "n",
                 )
                 self._brake_popup_fired = True

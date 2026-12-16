@@ -17,7 +17,10 @@ _REPO_ROOT = os.path.dirname(SPECPATH)
 # the entire PySide6 package (WebEngine/Chromium, QML, all translations —
 # ~600 MB) into the bundle.
 # icon.ico: window/taskbar icon, loaded at runtime (see _window_icon_path).
-datas = [(os.path.join(_REPO_ROOT, 'icon.ico'), '.')]
+datas = [
+    (os.path.join(_REPO_ROOT, 'icon.ico'), '.'),
+    (os.path.join(_REPO_ROOT, 'shared', 'locales'), 'shared/locales'),
+]
 
 # Heavy Qt stacks the updater never touches.
 QT_EXCLUDES = [

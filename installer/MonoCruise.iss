@@ -16,6 +16,9 @@
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
 #endif
+#ifndef MyDistRoot
+  #define MyDistRoot "..\dist"
+#endif
 
 [Setup]
 AppName=MonoCruise
@@ -29,51 +32,70 @@ AppPublisherURL=https://github.com/luuukske/MonoCruise
 DefaultDirName={autopf}\MonoCruise
 DefaultGroupName=MonoCruise
 DisableProgramGroupPage=yes
+DisableDirPage=no
 OutputDir=output
-OutputBaseFilename=MonoCruise installer
+OutputBaseFilename=MonoCruise.installer.zh-CN
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+LanguageDetectionMethod=uilanguage
 SetupIconFile=..\icon.ico
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\MonoCruise.exe
-UninstallDisplayName=MonoCruise {#MyAppVersion}
+UninstallDisplayName=MonoCruise {#MyAppVersion} (zh-CN)
 
 [Languages]
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+english.CreateDesktopShortcut=Create a desktop shortcut
+chinesesimplified.CreateDesktopShortcut=创建桌面快捷方式
+english.AdditionalShortcuts=Additional shortcuts:
+chinesesimplified.AdditionalShortcuts=其他快捷方式：
+english.AutostartDescription=Start MonoCruise automatically when ETS2/ATS is running (small background checker)
+chinesesimplified.AutostartDescription=ETS2/ATS 运行时自动启动 MonoCruise（小型后台检查程序）
+english.Startup=Startup:
+chinesesimplified.Startup=启动：
+english.UpdaterShortcut=MonoCruise update information
+chinesesimplified.UpdaterShortcut=MonoCruise 更新信息
+english.UninstallShortcut=Uninstall MonoCruise
+chinesesimplified.UninstallShortcut=卸载 MonoCruise
+english.LaunchMonoCruise=Launch MonoCruise
+chinesesimplified.LaunchMonoCruise=启动 MonoCruise
+
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopShortcut}"; GroupDescription: "{cm:AdditionalShortcuts}"
 ; The checker is only added to Windows startup when the user leaves this
 ; checked: the Run key is written by the installer (visible, consent-based)
 ; instead of by the app, and removed again on uninstall.
-Name: "autostart"; Description: "Start MonoCruise automatically when ETS2/ATS is running (small background checker)"; GroupDescription: "Startup:"
+Name: "autostart"; Description: "{cm:AutostartDescription}"; GroupDescription: "{cm:Startup}"
 
 [Files]
 ; Main application: PyInstaller one-folder output.
-Source: "..\dist\MonoCruise\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#MyDistRoot}\MonoCruise\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; Auto-updater in its own subdir with its own _internal: its files never
 ; collide with the app's, and the self-update swap (updater_pending/) can
 ; replace the whole folder. Matches updater.py:install_root ({app} = parent
 ; of the updater dir).
-Source: "..\dist\updater\*";     DestDir: "{app}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#MyDistRoot}\updater\*";     DestDir: "{app}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; Background game checker, own subdir with its own _internal. Deliberately not
 ; part of Update.zip (it runs at login and would hold locks the auto-updater
 ; does not manage), so it ships and updates via this installer only.
-Source: "..\dist\MonoCruiseChecker\*"; DestDir: "{app}\checker"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#MyDistRoot}\MonoCruiseChecker\*"; DestDir: "{app}\checker"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\MonoCruise";        Filename: "{app}\MonoCruise.exe"
-Name: "{group}\MonoCruise Updater"; Filename: "{app}\updater\updater.exe"
-Name: "{group}\Uninstall MonoCruise"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UpdaterShortcut}"; Filename: "{app}\updater\updater.exe"
+Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\MonoCruise"; Filename: "{app}\MonoCruise.exe"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MonoCruiseChecker"; ValueData: """{app}\checker\MonoCruiseChecker.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\MonoCruise.exe"; Description: "Launch MonoCruise"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MonoCruise.exe"; Description: "{cm:LaunchMonoCruise}"; Flags: nowait postinstall skipifsilent
 ; Start the checker right away so autostart works without a reboot.
 Filename: "{app}\checker\MonoCruiseChecker.exe"; Tasks: autostart; Flags: nowait
 

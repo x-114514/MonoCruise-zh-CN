@@ -14,6 +14,7 @@ import logging
 import time
 
 from .reader import read_selected_profile
+from shared.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +115,7 @@ class LowBrakeIntensityAebWarning:
         log.warning(
             "Braking intensity is below 100%. This reduces "
             "AEB effectiveness.",
-            extra={"popup": True},
+            extra={"popup": True, "popup_message": tr("popup.brake_intensity")},
         )
         log.warning(
             "AEB is enabled with g_brake_intensity %.3f; even a full brake "

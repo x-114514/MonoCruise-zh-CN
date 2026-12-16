@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import webbrowser
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -28,7 +29,15 @@ from PySide6.QtWidgets import (
 from core import checker_status
 from core.aeb import warning_sounds
 from core.aeb.warning_player import WarningTest
-from core.input_bindings import binding_display_name, migrate_binding, resolve_held
+from core.chord_capture import ChordCaptureSession
+from core.input_bindings import (
+    binding_members,
+    binding_signature,
+    bindings_conflict,
+    is_chord_binding,
+    migrate_binding,
+    resolve_held,
+)
 from core.longitudinal.accel_envelope import PROFILE_LABELS, resolve_profile
 from core.speed_units import (
     display_from_kmh,
@@ -38,7 +47,9 @@ from core.speed_units import (
     uses_mph,
 )
 from core.thread_management.registry import registry
+from shared.i18n import get_language, tr
 from ui.main_window.consent_overlay import CONSENT_VERSION
+from ui.main_window.maintenance_overlay import show_maintenance
 from ui.main_window.constants import (
     FIELD_ROW_HEIGHT,
     PATREON_URL,
@@ -75,16 +86,12 @@ _BIND_KEYS = (
 )
 
 _BIND_BUTTON_SIZE = (150, 30)
+_BIND_MAIN_WIDTH = 112
+_BIND_COMBO_WIDTH = 48
 _BIND_POLL_MS = 33.333
 
-# Shown under a greyed-out autostart toggle when the checker is not running.
-_AUTOSTART_LIMITED_TEXT = (
-    "Your installation config is limiting this feature. Reinstall with autostart "
-    "ticked, or enable MonoCruiseChecker in Task Manager > Startup apps."
-)
-
 # ACC gap level 1..4 (core/cruise_control_thread/acc_distance.py owns the range).
-_GAP_LEVEL_LABELS = ("1 (0.7s)", "2 (1.1s)", "3 (1.5s)", "4 (2.2s)")
+_GAP_LEVEL_SECONDS = ("0.7", "1.1", "1.5", "2.2")
 
 # Extra breathing room under the Unassign button, before the next setting.
 _UNASSIGN_GAP = 10
@@ -120,7 +127,10 @@ class SettingsPanel(QWidget):
 
         # Button-binding capture state
         self._bind_buttons: dict[str, BindButton] = {}
+        self._combo_buttons: dict[str, QPushButton] = {}
         self._configuring_key: str | None = None
+        self._configuring_mode = "single"
+        self._chord_capture: ChordCaptureSession | None = None
         self._kb_capture_started = False
         self._unassign_armed = False
         # Keys whose freshly captured input is still held: blue "pressed"
@@ -160,14 +170,14 @@ class SettingsPanel(QWidget):
 
         # Parented now so it inherits STYLESHEET before its styled height is
         # read below (an unparented label measures at its unstyled height).
-        title = QLabel("Settings", self)
+        title = QLabel(tr("settings.title"), self)
         title.setObjectName("settingsTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._btn_update = QPushButton()
         self._btn_update.setObjectName("updateButton")
         self._btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_update.setToolTip("Check for updates")
+        self._btn_update.setToolTip(tr("settings.update_locked_tooltip"))
         # Manual icon+label layout: QPushButton's icon/text gap isn't QSS-
         # settable. Labels ignore mouse events so clicks reach the button.
         btn_lay = QHBoxLayout(self._btn_update)
@@ -182,7 +192,7 @@ class SettingsPanel(QWidget):
         # build is waiting (a passive signal alongside the opt-in popup).
         self._update_icon_lbl = icon_lbl
         self._update_available = False
-        text_lbl = QLabel("Update")
+        text_lbl = QLabel(tr("settings.update"))
         text_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         text_lbl.setStyleSheet("color: white; background: transparent; font-size: 12px;")
         # Kept so set_update_available() can green-tint the label alongside the icon.
@@ -284,6 +294,12 @@ class SettingsPanel(QWidget):
 
         card_lay.addLayout(bar)
 
+        self._btn_maintenance = QPushButton(tr("settings.support_maintenance"))
+        self._btn_maintenance.setObjectName("maintenanceButton")
+        self._btn_maintenance.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_maintenance.clicked.connect(self._show_maintenance)
+        card_lay.addWidget(self._btn_maintenance)
+
         # Restore hidden state from settings
         if settings.hide_button_action:
             self._btn_patreon.hide()
@@ -340,28 +356,30 @@ class SettingsPanel(QWidget):
         s = self._settings
         p = self._inner
 
-        new_section_header(p, self._r(), "Inputs")
+        new_section_header(p, self._r(), tr("settings.inputs"))
 
-        new_label(p, self._r(0), 0, "Connected pedals:")
+        new_label(p, self._r(0), 0, tr("settings.connected_pedals"))
         self.lbl_pedals = new_label(
-            p, self._r(), 1, "None",
+            p, self._r(), 1, tr("common.none"),
             alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
 
-        new_label(p, self._r(0), 0, "Gas axis:")
+        new_label(p, self._r(0), 0, tr("settings.gas_axis"))
         self.lbl_gas = new_label(
             p, self._r(), 1, str(s.gasaxis) if s.gasaxis is not None else "—",
             alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
 
-        new_label(p, self._r(0), 0, "Brake axis:")
+        new_label(p, self._r(0), 0, tr("settings.brake_axis"))
         self.lbl_brake = new_label(
             p, self._r(), 1, str(s.brakeaxis) if s.brakeaxis is not None else "—",
             alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
 
         self.btn_connect = QPushButton(
-            "Reconnect to pedals" if s.device else "Connect to pedals"
+            tr("settings.reconnect_pedals")
+            if s.device
+            else tr("settings.connect_pedals")
         )
         self.btn_connect.clicked.connect(self._on_connect_pedals)
         self._grid.addWidget(self.btn_connect, self._r(), 0, 1, 2)
@@ -379,7 +397,7 @@ class SettingsPanel(QWidget):
 
         pt = self._get_thread("main_pedal_thread")
         if pt is None or not pt.is_alive() or not hasattr(pt, "start_pedal_config"):
-            self.lbl_conn_error.setText("Pedal input is not running.")
+            self.lbl_conn_error.setText(tr("settings.pedal_input_stopped"))
             return
 
         # One capture flow at a time: a pedal tap must never race a button
@@ -393,12 +411,12 @@ class SettingsPanel(QWidget):
             pt.start_pedal_config()
         except Exception:
             logger.debug("failed to start pedal config", exc_info=True)
-            self.lbl_conn_error.setText("Could not start pedal configuration.")
+            self.lbl_conn_error.setText(tr("settings.pedal_start_failed"))
             return
 
         self._pedal_configuring = True
         self.lbl_conn_error.setText("")
-        self.btn_connect.setText("Tap the brake pedal  (click to cancel)")
+        self.btn_connect.setText(tr("settings.tap_brake"))
 
     def _stop_pedal_config(self) -> None:
         """Cancel any active pedal configuration and restore the button."""
@@ -435,9 +453,9 @@ class SettingsPanel(QWidget):
             return
 
         text = (
-            "Tap the gas pedal  (click to cancel)"
+            tr("settings.tap_gas")
             if stage == "gas"
-            else "Tap the brake pedal  (click to cancel)"
+            else tr("settings.tap_brake")
         )
         if self.btn_connect.text() != text:
             self.btn_connect.setText(text)
@@ -457,7 +475,7 @@ class SettingsPanel(QWidget):
                 pass
         if len(name) > 20:
             name = name[:20] + "..."
-        text = name if name else "None connected"
+        text = name if name else tr("common.none_connected")
         if self.lbl_pedals.text() != text:
             self.lbl_pedals.setText(text)
 
@@ -467,7 +485,9 @@ class SettingsPanel(QWidget):
         self.lbl_gas.setText(str(s.gasaxis) if s.gasaxis is not None else "—")
         self.lbl_brake.setText(str(s.brakeaxis) if s.brakeaxis is not None else "—")
         self.btn_connect.setText(
-            "Reconnect to pedals" if s.device else "Connect to pedals"
+            tr("settings.reconnect_pedals")
+            if s.device
+            else tr("settings.connect_pedals")
         )
 
     # Section 2 – Program Settings
@@ -476,41 +496,41 @@ class SettingsPanel(QWidget):
         s = self._settings
         p = self._inner
 
-        new_label(p, self._r(0), 0, "Deadzone for brake detection:")
+        new_label(p, self._r(0), 0, tr("settings.brake_deadzone"))
         self.chk_brakedeadzone = new_checkbutton(
             p, self._r(), 1, s.brakedeadzone_variable,
             callback=lambda v: self._set("brakedeadzone_variable", v),
         )
         new_subtext(
             p, self._r(), 0,
-            "For resting on the pedal without disengaging CC.",
+            tr("settings.brake_deadzone_subtext"),
             col_span=2,
         )
         
-        new_section_header(p, self._r(), "Program settings")
+        new_section_header(p, self._r(), tr("settings.program"))
 
         self.chk_autostart, self._autostart_subtext, _ = self._field_with_subtext(
-            "Autostart MonoCruise:",
+            tr("settings.autostart"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.autostart_variable,
                 callback=lambda v: self._set("autostart_variable", v),
             ),
-            _AUTOSTART_LIMITED_TEXT,
+            tr("settings.autostart_limited"),
         )
         self.refresh_autostart_availability()
 
         self.ent_polling, _, _ = self._field_with_subtext(
-            "Target polling rate (Hz):",
+            tr("settings.polling_rate"),
             lambda c, r, col: new_entry(
                 c, r, col,
                 value=s.polling_rate, value_type=int,
                 minimum=10, maximum=100,
                 callback=lambda v: self._set("polling_rate", v),
             ),
-            "How often inputs are read per second (10–100).",
+            tr("settings.polling_rate_subtext"),
         )
 
-        new_label(p, self._r(0), 0, "Hazards:")
+        new_label(p, self._r(0), 0, tr("settings.hazards"))
         self.chk_hazards = new_checkbutton(
             p, self._r(), 1, s.hazards_variable,
             callback=self._on_hazards_toggled,
@@ -518,7 +538,7 @@ class SettingsPanel(QWidget):
 
         # Autodisable hazards (conditionally visible)
         r_auto = self._r()
-        new_label(p, r_auto, 0, "  Autodisable hazards:")
+        new_label(p, r_auto, 0, tr("settings.autodisable_hazards"))
         self.chk_autodisable = new_checkbutton(
             p, r_auto, 1, s.autodisable_hazards,
             callback=lambda v: self._set("autodisable_hazards", v),
@@ -527,39 +547,67 @@ class SettingsPanel(QWidget):
         self._set_row_visible(r_auto, s.hazards_variable)
 
         self.chk_hill_assist, _, _ = self._field_with_subtext(
-            "Hill assist:",
+            tr("settings.hill_assist"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.hill_assist,
                 callback=lambda v: self._set("hill_assist", v),
             ),
-            "Holds the brake while stopped. Off, the truck can roll.",
+            tr("settings.hill_assist_subtext"),
         )
 
-        new_label(p, self._r(0), 0, "Live bottom bar:")
+        new_label(p, self._r(0), 0, tr("settings.live_bar"))
         self.chk_live_bar = new_checkbutton(
             p, self._r(), 1, s.bar_variable,
             callback=lambda v: self._set("bar_variable", v),
         )
 
-        new_label(p, self._r(0), 0, "Notify for updates:")
+        self.opt_language, _, self._language_row = self._field_with_subtext(
+            tr("settings.language"),
+            lambda c, r, col: new_optionmenu(
+                c, r, col,
+                values=[tr("language.zh_CN"), tr("language.en")],
+                default=tr(f"language.{get_language()}"),
+                callback=self._on_language_changed,
+            ),
+            tr("settings.language_subtext"),
+        )
+
+        r_notify = self._r(0)
+        new_label(p, r_notify, 0, tr("settings.notify_updates"))
         self.chk_notify_updates = new_checkbutton(
             p, self._r(), 1, s.notify_for_updates,
             callback=lambda v: self._set("notify_for_updates", v),
         )
 
-        self.opt_channel, self._preview_subtext, _ = self._field_with_subtext(
-            "Update channel:",
+        self.opt_channel, self._preview_subtext, self._channel_row = (
+            self._field_with_subtext(
+            tr("settings.update_channel"),
             lambda c, r, col: new_optionmenu(
                 c, r, col,
                 values=["Stable", "Preview"],
                 default=s.update_channel.capitalize(),
                 callback=self._on_update_channel_changed,
             ),
-            "Preview builds are released earlier and may contain bugs.",
+            tr("settings.preview_subtext"),
+            )
         )
         # Only the subtext toggles here -- the dropdown itself always stays
         # visible, unlike the whole-row conditionals (see _set_row_visible).
         self._preview_subtext.setVisible(s.update_channel.lower() == "preview")
+        self._locked_update_rows = (r_notify, self._channel_row)
+        for row in self._locked_update_rows:
+            self._set_row_visible(row, False)
+
+    def _on_language_changed(self, value: str) -> None:
+        language = (
+            "zh_CN" if value == tr("language.zh_CN") else "en"
+        )
+        self._set("ui_language", language)
+        self._show_confirm(
+            tr("settings.language_changed_title"),
+            tr("settings.language_changed_body"),
+            on_confirm=lambda: None,
+        )
 
     def refresh_autostart_availability(self) -> None:
         """Grey the autostart toggle out while no background checker runs to act on it."""
@@ -585,11 +633,11 @@ class SettingsPanel(QWidget):
         p = self._inner
 
         self._spacer(8)
-        new_section_header(p, self._r(), "Cruise Control")
+        new_section_header(p, self._r(), tr("settings.cruise"))
 
         # Mode label row
         r_mode = self._r(0)
-        new_label(p, r_mode, 0, "Mode:")
+        new_label(p, r_mode, 0, tr("settings.mode"))
 
         # Segmented button pair
         seg_frame = QFrame()
@@ -598,8 +646,8 @@ class SettingsPanel(QWidget):
         seg_lay.setContentsMargins(2, 2, 2, 2)
         seg_lay.setSpacing(2)
 
-        self._seg_cc = QPushButton("Cruise control")
-        self._seg_sl = QPushButton("Speed limiter")
+        self._seg_cc = QPushButton(tr("settings.cruise_mode"))
+        self._seg_sl = QPushButton(tr("settings.speed_limiter"))
         for btn, mode in ((self._seg_cc, "cc"), (self._seg_sl, "limiter")):
             btn.setObjectName("segButton")
             btn.setProperty("segMode", mode)
@@ -622,30 +670,30 @@ class SettingsPanel(QWidget):
         # Acceleration style. Shapes the CC/ACC accel ceiling by speed; the
         # limiter never uses it, so the row hides in Speed limiter mode.
         r_style = self._r(0)
-        new_label(p, r_style, 0, "Acceleration style:")
+        new_label(p, r_style, 0, tr("settings.accel_style"))
         self.opt_accel_style = new_optionmenu(
             p, self._r(), 1,
-            values=list(PROFILE_LABELS),
-            default=resolve_profile(s.cc_accel_profile).label,
-            callback=lambda v: self._set("cc_accel_profile", v),
+            values=[self._accent_display(label) for label in PROFILE_LABELS],
+            default=self._accent_display(resolve_profile(s.cc_accel_profile).label),
+            callback=self._on_accent_style_changed,
         )
         self._accel_style_row = r_style
         self._set_row_visible(r_style, self._is_cruise_mode(s.cc_mode))
 
         self.chk_autospeedtarget, _, _ = self._field_with_subtext(
-            "Set speed follows road limit:",
+            tr("settings.road_limit_follow"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.autospeedtarget_variable,
                 callback=lambda v: self._set("autospeedtarget_variable", v),
             ),
-            "Changes the set speed at each new speed limit sign.",
+            tr("settings.road_limit_follow_subtext"),
         )
 
         # Global speed limiter (empty → None disables both CC clamp and
         # always-on limiter: see AGENTS.md global_speed_limit_kmh).
         limit_lo, limit_hi = global_limit_bounds()
         self.ent_global_limit, _, _ = self._field_with_subtext(
-            "Global speed limiter:",
+            tr("settings.global_limit"),
             lambda c, r, col: new_entry(
                 c, r, col,
                 value=self._global_limit_field_value(), value_type=int,
@@ -653,43 +701,49 @@ class SettingsPanel(QWidget):
                 suffix=unit_label(),
                 callback=self._on_global_limit,
             ),
-            "Empty to disable.",
+            tr("settings.global_limit_subtext"),
         )
 
         self.chk_autospeedlimit, _, _ = self._field_with_subtext(
-            "Limit to road speed limit:",
+            tr("settings.road_limit_cap"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.autospeedlimit_variable,
                 callback=lambda v: self._set("autospeedlimit_variable", v),
             ),
-            "Caps at the posted limit, or the global limit if lower.",
+            tr("settings.road_limit_cap_subtext"),
         )
 
         # Button configure rows
-        new_label(p, self._r(0), 0, "Enable/Disable button:")
+        new_label(p, self._r(0), 0, tr("settings.bind_enable"))
         self._add_bind_button(self._r(), "cc_start_button")
 
-        new_label(p, self._r(0), 0, "Increase button:")
+        new_label(p, self._r(0), 0, tr("settings.bind_increase"))
         self._add_bind_button(self._r(), "cc_inc_button")
 
-        new_label(p, self._r(0), 0, "Decrease button:")
+        new_label(p, self._r(0), 0, tr("settings.bind_decrease"))
         self._add_bind_button(self._r(), "cc_dec_button")
 
-        new_label(p, self._r(0), 0, "ACC distance up:")
+        new_label(p, self._r(0), 0, tr("settings.bind_distance_up"))
         self._add_bind_button(self._r(), "acc_dist_inc_button")
 
-        new_label(p, self._r(0), 0, "ACC distance down:")
+        new_label(p, self._r(0), 0, tr("settings.bind_distance_down"))
         self._add_bind_button(self._r(), "acc_dist_dec_button")
 
-        new_subtext(
-            p, self._r(), 0,
-            "Optional. Bind just one and it cycles through all four distances.",
-            col_span=2,
-        )
+        self._binding_hints = []
+        for key in (
+            "settings.chord_help_distance",
+            "settings.chord_help_record",
+            "settings.chord_help_single",
+        ):
+            hint = new_subtext(p, self._r(), 0, tr(key), col_span=2)
+            hint.setWordWrap(False)
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hint.setProperty("bindingHint", True)
+            self._binding_hints.append(hint)
 
         # Unassign button: arms unassign mode, or clears the binding
         # currently being configured.
-        self._unassign_btn = QPushButton("Unassign")
+        self._unassign_btn = QPushButton(tr("settings.unassign"))
         self._unassign_btn.setObjectName("unassignButton")
         self._unassign_btn.setFixedSize(*_BIND_BUTTON_SIZE)
         self._unassign_btn.setProperty("armed", False)
@@ -701,7 +755,7 @@ class SettingsPanel(QWidget):
         self._spacer(_UNASSIGN_GAP)
 
         # Increments
-        new_label(p, self._r(0), 0, "Short press increments:")
+        new_label(p, self._r(0), 0, tr("settings.short_increment"))
         increment_values = self._increment_display_values()
         self.opt_short = new_optionmenu(
             p, self._r(), 1,
@@ -710,7 +764,7 @@ class SettingsPanel(QWidget):
             callback=lambda v: self._set("short_increments", self._parse_increment_value(v)),
         )
 
-        new_label(p, self._r(0), 0, "Long press increments:")
+        new_label(p, self._r(0), 0, tr("settings.long_increment"))
         self.opt_long = new_optionmenu(
             p, self._r(), 1,
             values=increment_values,
@@ -719,23 +773,23 @@ class SettingsPanel(QWidget):
         )
 
         # Checkboxes
-        new_label(p, self._r(0), 0, "Hold enable to reset:")
+        new_label(p, self._r(0), 0, tr("settings.hold_reset"))
         self.chk_hold_reset = new_checkbutton(
             p, self._r(), 1, s.long_press_reset,
             callback=lambda v: self._set("long_press_reset", v),
         )
 
         self.chk_show_speed, _, _ = self._field_with_subtext(
-            "Show set speed on screen:",
+            tr("settings.show_speed"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.show_cc_ui,
                 callback=lambda v: self._set("show_cc_ui", v),
             ),
-            "just drag it across the screen to move",
+            tr("settings.show_speed_subtext"),
         )
 
         # CC UI scaling
-        new_label(p, self._r(0), 0, "Cruise Control UI scaling:")
+        new_label(p, self._r(0), 0, tr("settings.cc_scaling"))
         self.opt_scaling = new_optionmenu(
             p, self._r(), 1,
             values=["25%", "50%", "75%", "100%", "150%", "200%"],
@@ -745,7 +799,7 @@ class SettingsPanel(QWidget):
 
         # ACC (BETA)
         r_acc = self._r()
-        new_label(p, r_acc, 0, "Adaptive Cruise Control:")
+        new_label(p, r_acc, 0, tr("settings.acc"))
         acc_widget = QWidget()
         acc_widget.setObjectName("transparentRow")
         acc_widget.setStyleSheet("QWidget#transparentRow { background: transparent; }")
@@ -766,10 +820,10 @@ class SettingsPanel(QWidget):
         # Same level the ACC distance buttons step, so _sync_gap_level keeps
         # this dropdown in step with presses made while the drawer is open.
         r_gap = self._r(0)
-        new_label(p, r_gap, 0, "  Following distance:")
+        new_label(p, r_gap, 0, tr("settings.following_distance"))
         self.opt_acc_gap = new_optionmenu(
             p, self._r(), 1,
-            values=_GAP_LEVEL_LABELS,
+            values=self._gap_level_labels(),
             default=self._gap_level_label(s.acc_gap_level),
             callback=self._on_gap_level_changed,
         )
@@ -778,7 +832,7 @@ class SettingsPanel(QWidget):
 
         # AEB (BETA)
         r_aeb = self._r()
-        new_label(p, r_aeb, 0, "Emergency Braking:")
+        new_label(p, r_aeb, 0, tr("settings.aeb"))
         aeb_widget = QWidget()
         aeb_widget.setObjectName("transparentRow")
         aeb_widget.setStyleSheet("QWidget#transparentRow { background: transparent; }")
@@ -798,15 +852,15 @@ class SettingsPanel(QWidget):
 
         # Warning style, volume, and a sound-only test that repeats like a real warning.
         r_sound = self._r(0)
-        new_label(p, r_sound, 0, "  Warning sound:")
+        new_label(p, r_sound, 0, tr("settings.warning_sound"))
         self.opt_aeb_sound = new_optionmenu(
             p, self._r(), 1,
-            values=list(warning_sounds.SOUND_LABELS),
-            default=warning_sounds.resolve(s.aeb_sound).label,
+            values=[self._sound_display(label) for label in warning_sounds.SOUND_LABELS],
+            default=self._sound_display(warning_sounds.resolve(s.aeb_sound).label),
             callback=self._on_aeb_sound_changed,
         )
         r_volume = self._r(0)
-        new_label(p, r_volume, 0, "  Warning volume:")
+        new_label(p, r_volume, 0, tr("settings.warning_volume"))
         self.ent_aeb_volume = new_entry(
             p, self._r(), 1,
             value=warning_sounds.clamp_volume_pct(s.aeb_sound_volume), value_type=int,
@@ -815,10 +869,10 @@ class SettingsPanel(QWidget):
             callback=self._on_aeb_volume_changed,
         )
         r_test = self._r()
-        new_label(p, r_test, 0, "  Test warning sound:")
-        self._btn_aeb_test = QPushButton("Play")
+        new_label(p, r_test, 0, tr("settings.test_warning"))
+        self._btn_aeb_test = QPushButton(tr("common.play"))
         self._btn_aeb_test.setFixedSize(self.opt_aeb_sound.width(), 30)
-        self._btn_aeb_test.setToolTip("Plays about a second of the warning. It does not brake the truck.")
+        self._btn_aeb_test.setToolTip(tr("settings.test_warning_tooltip"))
         self._btn_aeb_test.clicked.connect(self._on_aeb_test_clicked)
         self._grid.addWidget(
             self._btn_aeb_test, r_test, 1,
@@ -831,7 +885,7 @@ class SettingsPanel(QWidget):
 
         # Clip sharing (opt-in)
         r_share = self._r()
-        new_label(p, r_share, 0, "Help improve AEB and ACC:")
+        new_label(p, r_share, 0, tr("settings.clip_sharing"))
         self.chk_contribute = CheckBox()
         self.chk_contribute.setFixedSize(24, 24)
         self.chk_contribute.setChecked(
@@ -843,6 +897,27 @@ class SettingsPanel(QWidget):
         self._grid.setRowMinimumHeight(r_share, FIELD_ROW_HEIGHT)
 
     # Cruise helpers
+
+    @staticmethod
+    def _accent_display(label: str) -> str:
+        return tr(f"accent.{label}")
+
+    def _on_accent_style_changed(self, display: str) -> None:
+        for label in PROFILE_LABELS:
+            if display == self._accent_display(label):
+                self._set("cc_accel_profile", label)
+                return
+
+    @staticmethod
+    def _sound_display(label: str) -> str:
+        return tr(f"sound.{label}")
+
+    @staticmethod
+    def _gap_level_labels() -> tuple[str, ...]:
+        return tuple(
+            tr("gap.label", level=index, seconds=seconds)
+            for index, seconds in enumerate(_GAP_LEVEL_SECONDS, start=1)
+        )
 
     def _speed_unit(self) -> str:
         # ATS uses mph, ETS2 uses km/h.
@@ -910,13 +985,13 @@ class SettingsPanel(QWidget):
     def _format_increment_value(self, value: Any) -> str:
         return f"{self._parse_increment_value(value)} {self._speed_unit()}"
 
-    @staticmethod
-    def _gap_level_label(level: Any) -> str:
+    def _gap_level_label(self, level: Any) -> str:
         try:
             n = int(level)
         except (TypeError, ValueError):
             n = 2
-        return _GAP_LEVEL_LABELS[max(1, min(4, n)) - 1]
+        labels = self._gap_level_labels()
+        return labels[max(1, min(4, n)) - 1]
 
     def _on_gap_level_changed(self, value: str) -> None:
         match = re.search(r"\d", str(value))
@@ -955,15 +1030,28 @@ class SettingsPanel(QWidget):
     # Button binding: widgets
 
     def _add_bind_button(self, row: int, key: str) -> BindButton:
+        wrapper = QWidget()
+        wrapper.setStyleSheet("background: transparent;")
+        layout = QHBoxLayout(wrapper)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         btn = BindButton()
-        btn.setFixedSize(*_BIND_BUTTON_SIZE)
+        btn.setFixedSize(_BIND_MAIN_WIDTH, 30)
         btn.clicked.connect(lambda _=False, k=key: self._on_bind_clicked(k))
+        layout.addWidget(btn)
+        combo = QPushButton(tr("settings.combo_short"))
+        combo.setObjectName("comboButton")
+        combo.setFixedSize(_BIND_COMBO_WIDTH, 30)
+        combo.setToolTip(tr("settings.combo_record_tooltip"))
+        combo.clicked.connect(lambda _=False, k=key: self._on_combo_clicked(k))
+        layout.addWidget(combo)
         self._grid.addWidget(
-            btn, row, 1,
+            wrapper, row, 1,
             alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
         self._grid.setRowMinimumHeight(row, FIELD_ROW_HEIGHT)
         self._bind_buttons[key] = btn
+        self._combo_buttons[key] = combo
         self._refresh_bind_button(key)
         return btn
 
@@ -971,8 +1059,45 @@ class SettingsPanel(QWidget):
         btn = self._bind_buttons[key]
         raw = getattr(self._settings, key)
         b = migrate_binding(raw)
-        btn.set_binding_text(binding_display_name(raw), is_none=b is None)
-        btn.setToolTip(str(b.get("device_name") or "") if b else "")
+        if is_chord_binding(raw):
+            members = binding_members(raw)
+            display = " + ".join(self._single_binding_display(item) for item in members)
+        else:
+            display = self._single_binding_display(b)
+        btn.set_binding_text(display, is_none=b is None)
+        btn.setToolTip(self._binding_tooltip(raw))
+
+    @staticmethod
+    def _single_binding_display(binding: dict | None) -> str:
+        if not binding:
+            return tr("common.none")
+        source = binding.get("source")
+        if source == "keyboard":
+            return str(binding.get("code") or tr("common.none"))
+        if source == "joystick":
+            label = str(binding.get("label") or "")
+            if label.startswith("button "):
+                label = tr("settings.button_number", number=label[7:])
+            elif label.startswith("hat "):
+                direction = label.rsplit(" ", 1)[-1]
+                label = tr(
+                    "settings.hat_input",
+                    direction=tr(f"settings.hat_{direction}"),
+                )
+            return tr("settings.joystick_input", label=label or binding.get("code"))
+        if source == "button_device":
+            label = tr("settings.button_number", number=binding.get("button_id"))
+            return tr("settings.hid_input", label=label)
+        return tr("common.none")
+
+    def _binding_tooltip(self, raw: object) -> str:
+        members = binding_members(raw)
+        parts = []
+        for member in members:
+            display = self._single_binding_display(member)
+            device = str(member.get("device_name") or "").strip()
+            parts.append(f"{device}: {display}" if device else display)
+        return "\n".join(parts)
 
     # Button binding: click handling
 
@@ -985,6 +1110,16 @@ class SettingsPanel(QWidget):
             self._stop_configuring()
             return
         self._start_configuring(key)
+
+    def _on_combo_clicked(self, key: str) -> None:
+        if self._unassign_armed:
+            self._disarm_unassign()
+            self._clear_binding(key)
+            return
+        if self._configuring_key == key and self._configuring_mode == "chord":
+            self._stop_configuring()
+            return
+        self._start_configuring(key, mode="chord")
 
     def _on_unassign_clicked(self) -> None:
         if self._configuring_key is not None:
@@ -1016,37 +1151,55 @@ class SettingsPanel(QWidget):
 
     # Button binding: capture lifecycle
 
-    def _start_configuring(self, key: str) -> None:
+    def _start_configuring(self, key: str, *, mode: str = "single") -> None:
         if self._configuring_key is not None:
             self._stop_configuring()
         # One capture flow at a time (see _on_connect_pedals).
         if self._pedal_configuring:
             self._stop_pedal_config()
         self._configuring_key = key
+        self._configuring_mode = mode
+        self._chord_capture = ChordCaptureSession() if mode == "chord" else None
         self._kb_capture_started = False
 
         for name in ("main_pedal_thread", "button_device_thread"):
             t = self._get_thread(name)
             if t is not None:
                 try:
-                    t.start_capture()
+                    starter = getattr(
+                        t,
+                        "start_chord_capture" if mode == "chord" else "start_capture",
+                        None,
+                    )
+                    if starter is not None:
+                        starter()
                 except Exception:
                     logger.debug("failed to start capture on %s", name, exc_info=True)
 
         kb = self._get_thread("keyboard_thread")
         if kb is not None:
             try:
-                kb.start_capture()
+                starter = getattr(
+                    kb,
+                    "start_chord_capture" if mode == "chord" else "start_capture",
+                    None,
+                )
+                if starter is not None:
+                    starter()
                 with kb.data._lock:
                     self._kb_capture_started = bool(kb.data.capture_active)
             except Exception:
                 logger.debug("failed to start keyboard capture", exc_info=True)
 
         self._bind_buttons[key].set_configuring(True)
+        if mode == "chord":
+            self._bind_buttons[key].set_live_text(tr("settings.chord_listening"))
 
     def _stop_configuring(self) -> None:
         key = self._configuring_key
         self._configuring_key = None
+        self._configuring_mode = "single"
+        self._chord_capture = None
         self._kb_capture_started = False
         for name in ("main_pedal_thread", "keyboard_thread", "button_device_thread"):
             t = self._get_thread(name)
@@ -1072,7 +1225,10 @@ class SettingsPanel(QWidget):
     def _poll_bindings(self) -> None:
         try:
             if self._configuring_key is not None:
-                self._poll_capture()
+                if self._configuring_mode == "chord":
+                    self._poll_chord_capture()
+                else:
+                    self._poll_capture()
             if self._pedal_configuring:
                 self._poll_pedal_config()
             self._poll_held_glow()
@@ -1140,6 +1296,46 @@ class SettingsPanel(QWidget):
         if binding is not None and key is not None:
             self._finish_capture(key, binding)
 
+    def _poll_chord_capture(self) -> None:
+        key = self._configuring_key
+        session = self._chord_capture
+        if key is None or session is None:
+            return
+        bindings: list[dict] = []
+        for name in ("main_pedal_thread", "button_device_thread", "keyboard_thread"):
+            t = self._get_thread(name)
+            if t is None:
+                continue
+            with t.data._lock:
+                active = bool(getattr(t.data, "capture_active", False))
+                bindings.extend(getattr(t.data, "capture_held_bindings", ()))
+            if name == "keyboard_thread" and self._kb_capture_started and not active:
+                self._stop_configuring()
+                return
+        update = session.update(
+            time.monotonic(), ChordCaptureSession.input_map(bindings)
+        )
+        button = self._bind_buttons[key]
+        if update.chord is not None:
+            self._finish_capture(key, update.chord)
+            return
+        if update.error:
+            text = tr(
+                "settings.chord_too_many"
+                if update.error == "too_many"
+                else "settings.chord_changed"
+            )
+        elif update.preview:
+            text = " + ".join(
+                self._single_binding_display(member) for member in update.preview
+            )
+            if update.ready:
+                text = tr("settings.chord_release", keys=text)
+        else:
+            text = tr("settings.chord_listening")
+        button.set_live_text(text)
+        button.setToolTip(text)
+
     def _finish_capture(self, key: str, binding: dict) -> None:
         self._stop_configuring()
         self._steal_duplicates(binding, except_key=key)
@@ -1157,13 +1353,13 @@ class SettingsPanel(QWidget):
 
     def _steal_duplicates(self, binding: dict, *, except_key: str) -> None:
         """Move the input if it was bound to another action: one input, one action."""
-        sig = self._binding_signature(binding)
-        if sig is None:
+        if not binding_members(binding):
             return
         for other in _BIND_KEYS:
             if other == except_key:
                 continue
-            if self._binding_signature(migrate_binding(getattr(self._settings, other))) == sig:
+            existing = getattr(self._settings, other)
+            if bindings_conflict(binding, existing):
                 setattr(self._settings, other, None)
                 logger.info("binding moved: %s unassigned", other)
                 if other in self._bind_buttons:
@@ -1171,16 +1367,7 @@ class SettingsPanel(QWidget):
 
     @staticmethod
     def _binding_signature(b: dict | None) -> tuple | None:
-        if not b:
-            return None
-        source = b.get("source")
-        if source == "joystick":
-            return (source, b.get("device_guid"), b.get("code"))
-        if source == "keyboard":
-            return (source, b.get("code"))
-        if source == "button_device":
-            return (source, b.get("vid_pid"), b.get("button_id"))
-        return None
+        return binding_signature(b)
 
     def _poll_held_glow(self) -> None:
         # Skip while the drawer is collapsed or the window is hidden.
@@ -1217,10 +1404,8 @@ class SettingsPanel(QWidget):
             self.chk_acc.setChecked(False)
             self.chk_acc.blockSignals(False)
             self._show_confirm(
-                "Enable Adaptive Cruise Control?",
-                "This is a BETA feature. It may behave unexpectedly and "
-                "could cause unintended braking or acceleration.\n\n"
-                "Are you sure you want to enable it?",
+                tr("settings.acc_confirm_title"),
+                tr("settings.acc_confirm_body"),
                 on_confirm=lambda: (
                     self.chk_acc.blockSignals(True),
                     self.chk_acc.setChecked(True),
@@ -1240,9 +1425,8 @@ class SettingsPanel(QWidget):
             self.chk_aeb.setChecked(False)
             self.chk_aeb.blockSignals(False)
             self._show_confirm(
-                "Enable Emergency Braking?",
-                "This is a BETA feature. It may trigger unexpected hard "
-                "braking.\n\nAre you sure you want to enable it?",
+                tr("settings.aeb_confirm_title"),
+                tr("settings.aeb_confirm_body"),
                 on_confirm=lambda: (
                     self.chk_aeb.blockSignals(True),
                     self.chk_aeb.setChecked(True),
@@ -1260,7 +1444,10 @@ class SettingsPanel(QWidget):
             self._set_row_visible(row, visible)
 
     def _on_aeb_sound_changed(self, label: str) -> None:
-        self._set("aeb_sound", label)
+        for canonical in warning_sounds.SOUND_LABELS:
+            if label == self._sound_display(canonical):
+                self._set("aeb_sound", canonical)
+                return
 
     def _on_aeb_volume_changed(self, value) -> None:
         self._set("aeb_sound_volume", warning_sounds.clamp_volume_pct(value))
@@ -1300,9 +1487,9 @@ class SettingsPanel(QWidget):
         p = self._inner
 
         self._spacer(8)
-        new_section_header(p, self._r(), "One-Pedal-Drive")
+        new_section_header(p, self._r(), tr("settings.opd"))
 
-        new_label(p, self._r(0), 0, "One Pedal Drive mode:")
+        new_label(p, self._r(0), 0, tr("settings.opd_mode"))
         self.chk_opd = new_checkbutton(
             p, self._r(), 1, bool(s.opd_mode_variable),
             callback=self._on_opd_toggled,
@@ -1312,31 +1499,31 @@ class SettingsPanel(QWidget):
         self._opd_cond_start = self._row
 
         self.ent_offset, _, _ = self._field_with_subtext(
-            "  Offset:",
+            tr("settings.offset"),
             lambda c, r, col: new_entry(
                 c, r, col,
                 value=s.offset_variable, value_type=float,
                 minimum=0.0, maximum=0.5,
                 callback=lambda v: self._set("offset_variable", v),
             ),
-            "The amount you have to press the gas to not be braking or accelerating",
+            tr("settings.offset_subtext"),
         )
 
         self.ent_max_brake, _, _ = self._field_with_subtext(
-            "  Max OPD brake:",
+            tr("settings.max_opd_brake"),
             lambda c, r, col: new_entry(
                 c, r, col,
                 value=s.max_opd_brake_variable, value_type=float,
                 minimum=0.0, maximum=0.5,
                 callback=lambda v: self._set("max_opd_brake_variable", v),
             ),
-            "The amount of braking when not touching the pedals",
+            tr("settings.max_opd_brake_subtext"),
         )
 
         self._opd_cond_end = self._row
 
         # Always‑visible rows ---
-        new_label(p, self._r(0), 0, "Gas exponent:")
+        new_label(p, self._r(0), 0, tr("settings.gas_exponent"))
         self.ent_gas_exp = new_entry(
             p, self._r(), 1,
             value=s.gas_exponent_variable if s.gas_exponent_variable else 2.0,
@@ -1344,7 +1531,7 @@ class SettingsPanel(QWidget):
             callback=lambda v: self._set("gas_exponent_variable", v),
         )
 
-        new_label(p, self._r(0), 0, "Brake exponent:")
+        new_label(p, self._r(0), 0, tr("settings.brake_exponent"))
         self.ent_brake_exp = new_entry(
             p, self._r(), 1,
             value=s.brake_exponent_variable if s.brake_exponent_variable else 2.0,
@@ -1352,19 +1539,19 @@ class SettingsPanel(QWidget):
             callback=lambda v: self._set("brake_exponent_variable", v),
         )
 
-        new_label(p, self._r(0), 0, "Weight adjustment brake:")
+        new_label(p, self._r(0), 0, tr("settings.weight_brake"))
         self.chk_weight_adj = new_checkbutton(
             p, self._r(), 1, s.weight_adjustment,
             callback=lambda v: self._set("weight_adjustment", v),
         )
 
         self.chk_auto_neutral, _, _ = self._field_with_subtext(
-            "Auto neutral at stops:",
+            tr("settings.auto_neutral"),
             lambda c, r, col: new_checkbutton(
                 c, r, col, s.auto_neutral,
                 callback=lambda v: self._set("auto_neutral", v),
             ),
-            "Shift to neutral below 5 km/h whenever the brake is on and the gas is off (removes idle creep); pressing the gas shifts back to drive instantly",
+            tr("settings.auto_neutral_subtext"),
         )
 
         # Apply conditional visibility
@@ -1383,7 +1570,7 @@ class SettingsPanel(QWidget):
 
         self._spacer(8)
 
-        cred_header = QLabel("Implemented libraries:")
+        cred_header = QLabel(tr("settings.libraries"))
         cred_header.setObjectName("creditLabel")
         cred_header.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._grid.addWidget(cred_header, self._r(), 0, 1, 2)
@@ -1399,7 +1586,7 @@ class SettingsPanel(QWidget):
             self._grid.addWidget(lbl, self._r(), 0, 1, 2)
 
         # Reinstall SDK
-        btn_sdk = QPushButton("reinstall SDK")
+        btn_sdk = QPushButton(tr("settings.reinstall_sdk"))
         btn_sdk.setObjectName("reinstallButton")
         btn_sdk.clicked.connect(self._reinstall_sdk)
         self._grid.addWidget(btn_sdk, self._r(), 0, 1, 2)
@@ -1412,22 +1599,22 @@ class SettingsPanel(QWidget):
         reset_grid.setContentsMargins(0, 0, 0, 0)
         reset_grid.setVerticalSpacing(SUBTEXT_GAP_TOP)
 
-        self._reset_btn = QPushButton("reset all settings")
+        self._reset_btn = QPushButton(tr("settings.reset_all"))
         self._reset_btn.setObjectName("dangerButton")
         self._reset_btn.clicked.connect(self._on_reset_click)
         reset_grid.addWidget(self._reset_btn, 0, 0, 1, 2)
 
-        new_subtext(reset_container, 1, 0, "this requires a program restart", col_span=2)
+        new_subtext(
+            reset_container, 1, 0, tr("settings.reset_restart"), col_span=2
+        )
 
         self._grid.addWidget(reset_container, self._r(), 0, 1, 2)
 
     def _reinstall_sdk(self) -> None:
         """Confirm, then force a fresh re-download of every SDK DLL."""
         self._show_confirm(
-            "Reinstall SDK?",
-            "This re-downloads and reinstalls every plugin DLL for all detected "
-            "ETS2/ATS installations. Any running game will be closed.\n\n"
-            "Continue?",
+            tr("settings.reinstall_title"),
+            tr("settings.reinstall_body"),
             on_confirm=self._do_reinstall_sdk,
         )
 
@@ -1438,8 +1625,8 @@ class SettingsPanel(QWidget):
         def _on_done(results: list["GameApplyResult"]) -> None:
             if not results:
                 PopupWindow.emit(
-                    "SDK reinstall",
-                    "No ETS2 or ATS installation was found.",
+                    tr("settings.sdk_reinstall"),
+                    tr("settings.sdk_no_game"),
                     "n",
                     duration_ms=5000,
                 )
@@ -1450,9 +1637,8 @@ class SettingsPanel(QWidget):
                     f"{r.game_type.upper()}: {r.unsupported_reason}" for r in unsupported
                 )
                 PopupWindow.emit(
-                    "Unsupported game version",
-                    f"{detail}. Adaptive cruise control and emergency braking will "
-                    f"not see other vehicles until a matching plugin is available.",
+                    tr("settings.sdk_unsupported"),
+                    tr("settings.sdk_unsupported_body", detail=detail),
                     "e",
                     duration_ms=12000,
                 )
@@ -1464,17 +1650,16 @@ class SettingsPanel(QWidget):
             if failed:
                 games = ", ".join(r.game_type.upper() for r in failed)
                 PopupWindow.emit(
-                    "SDK reinstall failed",
-                    f"Could not reinstall the SDK for {games}. See the log for details.",
+                    tr("settings.sdk_failed"),
+                    tr("settings.sdk_failed_games", games=games),
                     "w",
                     duration_ms=7000,
                 )
             else:
                 games = ", ".join(r.game_type.upper() for r in rest)
                 PopupWindow.emit(
-                    "SDK reinstalled",
-                    f"All plugins were reinstalled for {games}. Restart the game "
-                    f"to apply.",
+                    tr("settings.sdk_reinstalled"),
+                    tr("settings.sdk_reinstalled_body", games=games),
                     "c",
                     duration_ms=7000,
                 )
@@ -1484,22 +1669,25 @@ class SettingsPanel(QWidget):
         except Exception:
             logger.exception("failed to start SDK reinstall")
             PopupWindow.emit(
-                "SDK reinstall failed", "Could not start the reinstall.", "e", duration_ms=10000
+                tr("settings.sdk_failed"),
+                tr("settings.sdk_start_failed"),
+                "e",
+                duration_ms=10000,
             )
 
     def _on_reset_click(self) -> None:
         if self._reset_armed:
             self._reset_armed = False
-            self._reset_btn.setText("reset all settings")
+            self._reset_btn.setText(tr("settings.reset_all"))
             self._on_reset()
         else:
             self._reset_armed = True
-            self._reset_btn.setText("Are you sure? Click again to confirm")
+            self._reset_btn.setText(tr("settings.reset_confirm"))
             QTimer.singleShot(3000, self._disarm_reset)
 
     def _disarm_reset(self) -> None:
         self._reset_armed = False
-        self._reset_btn.setText("reset all settings")
+        self._reset_btn.setText(tr("settings.reset_all"))
 
     # Utilities
 
@@ -1509,6 +1697,9 @@ class SettingsPanel(QWidget):
         self._btn_youtube.hide()
         self._hide_btn.hide()
         self._set("hide_button_action", True)
+
+    def _show_maintenance(self) -> None:
+        show_maintenance(self.window())
 
     def _launch_updater(self) -> None:
         """Launch updater.exe beside install root, or updater.py in dev (best-effort)."""
@@ -1541,7 +1732,9 @@ class SettingsPanel(QWidget):
             "background: transparent; font-size: 12px;"
         )
         self._btn_update.setToolTip(
-            "Update available" if available else "Check for updates"
+            tr("settings.update_available")
+            if available
+            else tr("settings.update_locked_tooltip")
         )
 
     def _render_update_icon(self, color: str | None) -> None:
@@ -1605,6 +1798,7 @@ class SettingsPanel(QWidget):
         self._set_row_visible(self._hazard_auto_row, s.hazards_variable)
         self.chk_hill_assist.setChecked(s.hill_assist)
         self.chk_live_bar.setChecked(s.bar_variable)
+        self.opt_language.setCurrentText(tr(f"language.{get_language()}"))
         self.chk_notify_updates.setChecked(s.notify_for_updates)
         self.opt_channel.setCurrentText(s.update_channel.capitalize())
         self._preview_subtext.setVisible(s.update_channel.lower() == "preview")
@@ -1625,7 +1819,9 @@ class SettingsPanel(QWidget):
         self.opt_scaling.setCurrentText(str(s.cc_panel_scaling) if s.cc_panel_scaling else "100%")
 
         self.opt_accel_style.blockSignals(True)
-        self.opt_accel_style.setCurrentText(resolve_profile(s.cc_accel_profile).label)
+        self.opt_accel_style.setCurrentText(
+            self._accent_display(resolve_profile(s.cc_accel_profile).label)
+        )
         self.opt_accel_style.blockSignals(False)
         self._set_row_visible(self._accel_style_row, self._is_cruise_mode(s.cc_mode))
 
@@ -1643,7 +1839,9 @@ class SettingsPanel(QWidget):
         self.chk_aeb.blockSignals(False)
 
         self.opt_aeb_sound.blockSignals(True)
-        self.opt_aeb_sound.setCurrentText(warning_sounds.resolve(s.aeb_sound).label)
+        self.opt_aeb_sound.setCurrentText(
+            self._sound_display(warning_sounds.resolve(s.aeb_sound).label)
+        )
         self.opt_aeb_sound.blockSignals(False)
         volume = warning_sounds.clamp_volume_pct(s.aeb_sound_volume)
         self.ent_aeb_volume.blockSignals(True)

@@ -18,6 +18,7 @@ datas = [
     ('ui/main_window/assets', 'ui/main_window/assets'),
     ('ui/popup/icons',          'ui/popup/icons'),
     ('ui/cc_panel/assets',      'ui/cc_panel/assets'),
+    ('shared/locales',          'shared/locales'),
     ('core/aeb/AEB_warning.wav','core/aeb'),
     # MonoCruise's own game plugins, built from tmp_plugin/ (core/sdk_installer/README.md).
     ('core/sdk_installer/own', 'core/sdk_installer/own'),

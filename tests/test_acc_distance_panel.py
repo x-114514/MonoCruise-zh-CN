@@ -8,12 +8,13 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from core.cruise_control_thread.acc_distance import step_gap_level
 from core.settings import Settings
-from ui.main_window.settings_panel import _GAP_LEVEL_LABELS, SettingsPanel
+from ui.main_window.settings_panel import SettingsPanel
+from shared.i18n import tr
 
 
 def _label(level: int) -> str:
     """Display text for a level, so the tests survive a relabelling."""
-    return _GAP_LEVEL_LABELS[level - 1]
+    return SettingsPanel._gap_level_labels()[level - 1]
 
 
 @pytest.fixture(scope="module")
@@ -180,4 +181,4 @@ def test_a_gap_button_gives_its_input_up_to_a_cruise_button(panel):
     panel._finish_capture("cc_start_button", dict(binding))
 
     assert Settings.instance().acc_dist_inc_button is None
-    assert panel._bind_buttons["acc_dist_inc_button"].text() == "None"
+    assert panel._bind_buttons["acc_dist_inc_button"].text() == tr("common.none")

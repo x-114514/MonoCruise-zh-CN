@@ -7,6 +7,7 @@ import math
 import time
 
 from core.settings import Settings
+from shared.i18n import tr
 
 from .accel_to_pedals import baseline_brake_ms2, brake_curve_fraction
 
@@ -137,7 +138,13 @@ class BrakeEfficiencyTracker:
             logger.warning(
                 "Braking efficiency at %.0f%%. Check road conditions or tire wear.",
                 self._efficiency_ratio * 100.0,
-                extra={"popup": True},
+                extra={
+                    "popup": True,
+                    "popup_message": tr(
+                        "popup.brake_efficiency",
+                        percent=f"{self._efficiency_ratio * 100.0:.0f}",
+                    ),
+                },
             )
             logger.debug(
                 "brake_efficiency: ratio=%.3f ema_norm=%.2f baseline_norm=%.2f "

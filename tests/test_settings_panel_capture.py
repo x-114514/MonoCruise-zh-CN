@@ -10,17 +10,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from core.input_bindings import binding_display_name
 from core.settings import Settings
+from ui.main_window import settings_panel as panel_mod
 from ui.main_window.settings_panel import SettingsPanel
+from shared.i18n import tr
 from ui.main_window.widgets import BindButton
 
 _KEY = "cc_start_button"
 _TOUCHED = (_KEY, "device", "gasaxis", "brakeaxis")
-_BRAKE_TEXT = "Tap the brake pedal  (click to cancel)"
-_GAS_TEXT = "Tap the gas pedal  (click to cancel)"
+_BRAKE_TEXT = tr("settings.tap_brake")
+_GAS_TEXT = tr("settings.tap_gas")
 
 
 class _FakePedalThread:
@@ -30,6 +33,10 @@ class _FakePedalThread:
             pedal_config_active=False,
             pedal_config_stage="brake",
             pedal_config_result=None,
+            capture_active=False,
+            capture_mode="single",
+            capture_event=None,
+            capture_held_bindings=(),
         )
         self.cancelled = 0
 
@@ -54,13 +61,23 @@ class _FakePedalThread:
         pass
 
     def cancel_capture(self) -> None:
-        pass
+        self.data.capture_active = False
+        self.data.capture_held_bindings = ()
+
+    def start_chord_capture(self) -> None:
+        self.data.capture_active = True
+        self.data.capture_mode = "chord"
+        self.data.capture_held_bindings = ()
 
 
 class _FakeKeyboardThread:
     def __init__(self) -> None:
         self.data = SimpleNamespace(
-            _lock=threading.Lock(), capture_active=False, capture_event=None
+            _lock=threading.Lock(),
+            capture_active=False,
+            capture_mode="single",
+            capture_event=None,
+            capture_held_bindings=(),
         )
 
     def start_capture(self) -> None:
@@ -68,6 +85,12 @@ class _FakeKeyboardThread:
 
     def cancel_capture(self) -> None:
         self.data.capture_active = False
+        self.data.capture_held_bindings = ()
+
+    def start_chord_capture(self) -> None:
+        self.data.capture_active = True
+        self.data.capture_mode = "chord"
+        self.data.capture_held_bindings = ()
 
     def consume_capture(self):
         event, self.data.capture_event = self.data.capture_event, None
@@ -120,14 +143,28 @@ def _assign(p: SettingsPanel, code: str = "f7") -> dict:
     return binding
 
 
+def test_combo_button_uses_binding_frame_and_help_is_three_bold_lines(panel):
+    combo = panel._combo_buttons[_KEY]
+    assert combo.objectName() == "comboButton"
+    assert combo.styleSheet() == ""
+    hints = panel._binding_hints
+    assert len(hints) == 3
+    assert all(hint.property("bindingHint") is True for hint in hints)
+    assert all("\n" not in hint.text() for hint in hints)
+    assert all(not hint.wordWrap() for hint in hints)
+    assert all(hint.alignment() == Qt.AlignmentFlag.AlignCenter for hint in hints)
+    texts = [label.text() for label in panel.findChildren(type(hints[0]))]
+    assert not any("可选。只绑定其中一个按键" in text for text in texts)
+
+
 def test_a_bind_button_listens_and_a_second_click_cancels(panel):
     panel._on_bind_clicked(_KEY)
     assert panel._configuring_key == _KEY
-    assert _bind_button(panel).text() == BindButton._CONFIGURING_TEXT
+    assert _bind_button(panel).text() == tr("settings.bind_listening")
 
     panel._on_bind_clicked(_KEY)
     assert panel._configuring_key is None
-    assert _bind_button(panel).text() == "None"
+    assert _bind_button(panel).text() == tr("common.none")
 
 
 def test_a_captured_key_is_assigned_and_shown_on_its_button(panel, threads):
@@ -168,7 +205,7 @@ def test_unassign_arms_then_clears_the_next_button_clicked(panel):
     assert not panel._unassign_armed
     assert panel._unassign_btn.property("armed") is False
     assert Settings.instance().cc_start_button is None
-    assert _bind_button(panel).text() == "None"
+    assert _bind_button(panel).text() == tr("common.none")
 
 
 def test_clicking_unassign_twice_disarms_without_clearing(panel):
@@ -190,14 +227,14 @@ def test_unassign_while_listening_clears_that_button(panel):
 
     assert panel._configuring_key is None
     assert Settings.instance().cc_start_button is None
-    assert _bind_button(panel).text() == "None"
+    assert _bind_button(panel).text() == tr("common.none")
 
 
 def test_closing_the_drawer_cancels_a_capture_and_an_armed_unassign(panel):
     panel._on_bind_clicked(_KEY)
     panel.cancel_configuring()
     assert panel._configuring_key is None
-    assert _bind_button(panel).text() == "None"
+    assert _bind_button(panel).text() == tr("common.none")
 
     panel._on_unassign_clicked()
     panel.cancel_configuring()
@@ -219,7 +256,7 @@ def test_pedal_setup_walks_the_brake_then_the_gas_then_finishes(panel, threads):
     pedals.data.pedal_config_result = {"device_name": "Test pedals"}
     panel._poll_pedal_config()
     assert not panel._pedal_configuring
-    assert panel.btn_connect.text() == "Connect to pedals"
+    assert panel.btn_connect.text() == tr("settings.connect_pedals")
     assert panel.lbl_conn_error.text() == ""
 
 
@@ -231,7 +268,7 @@ def test_clicking_the_pedal_button_again_cancels_the_setup(panel, threads):
 
     assert not panel._pedal_configuring
     assert pedals.cancelled == 1
-    assert panel.btn_connect.text() == "Connect to pedals"
+    assert panel.btn_connect.text() == tr("settings.connect_pedals")
 
 
 def test_a_restarted_pedal_thread_ends_the_setup(panel, threads):
@@ -242,7 +279,7 @@ def test_a_restarted_pedal_thread_ends_the_setup(panel, threads):
     panel._poll_pedal_config()
 
     assert not panel._pedal_configuring
-    assert panel.btn_connect.text() == "Connect to pedals"
+    assert panel.btn_connect.text() == tr("settings.connect_pedals")
 
 
 def test_closing_the_drawer_cancels_the_pedal_setup(panel, threads):
@@ -253,14 +290,14 @@ def test_closing_the_drawer_cancels_the_pedal_setup(panel, threads):
 
     assert not panel._pedal_configuring
     assert pedals.cancelled == 1
-    assert panel.btn_connect.text() == "Connect to pedals"
+    assert panel.btn_connect.text() == tr("settings.connect_pedals")
 
 
 def test_pedal_setup_reports_when_pedal_input_is_not_running(panel):
     panel._on_connect_pedals()
 
     assert not panel._pedal_configuring
-    assert panel.lbl_conn_error.text() == "Pedal input is not running."
+    assert panel.lbl_conn_error.text() == tr("settings.pedal_input_stopped")
 
 
 def test_reinstalling_the_sdk_hands_its_callback_to_the_installer(panel, monkeypatch):
@@ -270,3 +307,61 @@ def test_reinstalling_the_sdk_hands_its_callback_to_the_installer(panel, monkeyp
     panel._do_reinstall_sdk()
 
     assert len(started) == 1 and callable(started[0])
+
+
+def test_combo_recording_collects_cross_device_inputs_then_saves_on_release(
+    panel, threads, monkeypatch
+):
+    pedals = threads["main_pedal_thread"] = _FakePedalThread()
+    buttons = threads["button_device_thread"] = _FakePedalThread()
+    keyboard = threads["keyboard_thread"] = _FakeKeyboardThread()
+    clock = iter((1.0, 1.01, 1.09, 1.10))
+    monkeypatch.setattr(panel_mod.time, "monotonic", lambda: next(clock))
+
+    panel._on_combo_clicked(_KEY)
+    panel._poll_chord_capture()
+    keyboard.data.capture_held_bindings = (
+        {"source": "keyboard", "code": "Ctrl"},
+        {"source": "keyboard", "code": "G"},
+    )
+    pedals.data.capture_held_bindings = ({
+        "source": "joystick", "device_guid": "pad", "code": 3,
+        "label": "button 3", "device_name": "Wheel",
+    },)
+    panel._poll_chord_capture()
+    panel._poll_chord_capture()
+    assert panel._configuring_key == _KEY
+    keyboard.data.capture_held_bindings = ()
+    pedals.data.capture_held_bindings = ()
+    panel._poll_chord_capture()
+
+    saved = Settings.instance().cc_start_button
+    assert saved["source"] == "chord"
+    assert len(saved["members"]) == 3
+    assert panel._configuring_key is None
+    assert _bind_button(panel).text().startswith("Ctrl + G")
+    assert "Wheel" in _bind_button(panel).toolTip()
+    assert not buttons.data.capture_active
+
+
+def test_new_chord_takes_ordinary_inputs_from_other_actions_only(panel, monkeypatch):
+    settings = Settings.instance()
+    monkeypatch.setattr(settings, "cc_dec_button", {"source": "keyboard", "code": "G"})
+    monkeypatch.setattr(
+        settings,
+        "acc_dist_inc_button",
+        {"source": "keyboard", "code": "Ctrl"},
+    )
+    binding = {
+        "source": "chord",
+        "members": [
+            {"source": "keyboard", "code": "Ctrl"},
+            {"source": "keyboard", "code": "G"},
+        ],
+    }
+
+    panel._finish_capture(_KEY, binding)
+
+    assert settings.cc_start_button == binding
+    assert settings.cc_dec_button is None
+    assert settings.acc_dist_inc_button == {"source": "keyboard", "code": "Ctrl"}

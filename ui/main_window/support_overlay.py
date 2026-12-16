@@ -37,6 +37,7 @@ from ui.main_window.overlay_chrome import (
     OverlayCard,
     sync_overlay_to_parent,
 )
+from shared.i18n import tr
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ SHARE_TARGETS: tuple[ShareTarget, ...] = (
     ShareTarget("Reddit", "https://www.reddit.com/r/trucksim/", "reddit.png"),
     ShareTarget("YouTube", YOUTUBE_URL, "youtube.png"),
     ShareTarget(
-        "Steam discussions",
+        "Steam",
         "https://steamcommunity.com/app/227300/discussions/",
         "steam.png",
     ),
@@ -156,7 +157,7 @@ class SupportOverlay(QWidget):
         card_lay.setSpacing(14)
         card_lay.setContentsMargins(24, 20, 24, 20)
 
-        title_lbl = QLabel(TITLE)
+        title_lbl = QLabel(tr("support.title"))
         title_lbl.setStyleSheet(
             "font-size: 15px; font-weight: bold; background: transparent;"
         )
@@ -164,13 +165,13 @@ class SupportOverlay(QWidget):
         title_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         card_lay.addWidget(title_lbl)
 
-        body_lbl = QLabel(BODY)
+        body_lbl = QLabel(tr("support.body"))
         body_lbl.setStyleSheet("font-size: 13px; background: transparent;")
         body_lbl.setWordWrap(True)
         body_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         card_lay.addWidget(body_lbl)
 
-        share_lbl = QLabel(SHARE_LABEL)
+        share_lbl = QLabel(tr("support.share"))
         share_lbl.setStyleSheet("font-size: 13px; background: transparent;")
         card_lay.addWidget(share_lbl)
 
@@ -190,7 +191,7 @@ class SupportOverlay(QWidget):
             self._share_buttons.append(btn)
         card_lay.addLayout(self._share_grid)
 
-        self._hint = QLabel(SHARE_HINT)
+        self._hint = QLabel(tr("support.hint"))
         self._hint.setStyleSheet(
             "font-size: 11px; color: #9a9a9a; background: transparent;"
         )
@@ -221,7 +222,7 @@ class SupportOverlay(QWidget):
 
         foot.addStretch(1)
 
-        self._dismiss_btn = QPushButton(DISMISS_LABEL)
+        self._dismiss_btn = QPushButton(tr("support.dismiss"))
         self._dismiss_btn.setObjectName("quietButton")
         self._dismiss_btn.clicked.connect(self._dismiss)
         foot.addWidget(self._dismiss_btn)
@@ -255,7 +256,9 @@ class SupportOverlay(QWidget):
 
     def _share(self, target: ShareTarget) -> None:
         copied = _copy(SHARE_LINK)
-        self._hint.setText(COPIED_HINT if copied else COPY_FAILED_HINT)
+        self._hint.setText(
+            tr("support.copied") if copied else tr("support.copy_failed")
+        )
         _open(target.url)
         logger.info("support prompt: opened the %s share link", target.label)
 

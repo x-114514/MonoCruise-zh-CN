@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from core.thread_management.registry import registry
 
 logger = logging.getLogger(__name__)
+
+CHORD_SOURCE = "chord"
+CHORD_MIN_MEMBERS = 2
+CHORD_MAX_MEMBERS = 3
+_MODIFIER_KEYS = frozenset(
+    {
+        "shift", "leftshift", "rightshift",
+        "ctrl", "control", "leftctrl", "rightctrl",
+        "alt", "leftalt", "rightalt",
+    }
+)
+_UNSUPPORTED_KEYS = frozenset({"win", "windows", "leftwin", "rightwin"})
 
 _keyboard_available = False
 _kb = None
@@ -55,11 +68,136 @@ def migrate_binding(raw: object) -> dict | None:
     return None
 
 
+def _single_binding(raw: object) -> dict | None:
+    binding = migrate_binding(raw)
+    if not binding or binding.get("source") == CHORD_SOURCE:
+        return None
+    if binding.get("source") not in {"joystick", "keyboard", "button_device"}:
+        return None
+    return binding
+
+
+def _single_signature(binding: dict) -> tuple | None:
+    source = binding.get("source")
+    if source == "joystick":
+        guid = binding.get("device_guid")
+        code = binding.get("code")
+        return (source, guid, code) if guid and code is not None else None
+    if source == "keyboard":
+        code = str(binding.get("code") or "").strip().casefold()
+        return (source, code) if code else None
+    if source == "button_device":
+        vid_pid = binding.get("vid_pid")
+        button_id = binding.get("button_id")
+        return (
+            (source, vid_pid, button_id)
+            if vid_pid and button_id is not None
+            else None
+        )
+    return None
+
+
+def _is_unsupported_binding(binding: dict) -> bool:
+    if binding.get("source") != "keyboard":
+        return False
+    key = re.sub(r"[^a-z0-9]", "", str(binding.get("code") or "").casefold())
+    return key in _UNSUPPORTED_KEYS
+
+
+def is_modifier_binding(raw: object) -> bool:
+    binding = _single_binding(raw)
+    if not binding or binding.get("source") != "keyboard":
+        return False
+    key = re.sub(r"[^a-z0-9]", "", str(binding.get("code") or "").casefold())
+    return key in _MODIFIER_KEYS
+
+
+def chord_members(raw: object) -> tuple[dict, ...] | None:
+    """Return validated single-input members, or None for an invalid chord."""
+    binding = migrate_binding(raw)
+    if not binding or binding.get("source") != CHORD_SOURCE:
+        return None
+    raw_members = binding.get("members")
+    if not isinstance(raw_members, (list, tuple)):
+        logger.warning("invalid chord binding: members is not a list")
+        return None
+    if not CHORD_MIN_MEMBERS <= len(raw_members) <= CHORD_MAX_MEMBERS:
+        logger.warning("invalid chord binding: member count %d", len(raw_members))
+        return None
+    members = tuple(_single_binding(member) for member in raw_members)
+    if any(member is None for member in members):
+        logger.warning("invalid chord binding: nested or unsupported member")
+        return None
+    if any(_is_unsupported_binding(member) for member in members if member):
+        logger.warning("invalid chord binding: unsupported Windows key")
+        return None
+    signatures = [_single_signature(member) for member in members if member]
+    if any(signature is None for signature in signatures) or len(set(signatures)) != len(signatures):
+        logger.warning("invalid chord binding: missing or duplicate member")
+        return None
+    return members  # type: ignore[return-value]
+
+
+def is_chord_binding(raw: object) -> bool:
+    return chord_members(raw) is not None
+
+
+def make_chord(members: object) -> dict | None:
+    normalized = [
+        dict(member) for raw in (members or [])
+        if (member := _single_binding(raw)) is not None
+    ]
+    candidate = {"source": CHORD_SOURCE, "members": normalized}
+    return candidate if chord_members(candidate) is not None else None
+
+
+def binding_members(raw: object) -> tuple[dict, ...]:
+    """All physical inputs represented by a binding; invalid values yield none."""
+    members = chord_members(raw)
+    if members is not None:
+        return members
+    single = _single_binding(raw)
+    return (single,) if single is not None else ()
+
+
+def binding_signature(raw: object) -> tuple | None:
+    """Order-independent identity used for display deduplication and conflicts."""
+    binding = migrate_binding(raw)
+    if not binding:
+        return None
+    if binding.get("source") == CHORD_SOURCE:
+        members = chord_members(binding)
+        if members is None:
+            return None
+        signatures = [_single_signature(member) for member in members]
+        return ("chord", *sorted(signatures, key=repr))  # type: ignore[arg-type]
+    return _single_signature(binding)
+
+
+def ordinary_input_signatures(raw: object) -> frozenset[tuple]:
+    """Non-modifier inputs that an action exclusively owns inside MonoCruise."""
+    return frozenset(
+        signature
+        for member in binding_members(raw)
+        if not is_modifier_binding(member)
+        and (signature := _single_signature(member)) is not None
+    )
+
+
+def bindings_conflict(left: object, right: object) -> bool:
+    return bool(ordinary_input_signatures(left) & ordinary_input_signatures(right))
+
+
 def resolve_held(binding: object) -> bool:
     """True if binding is held; False on error or unassigned."""
     b = migrate_binding(binding)
     if b is None:
         return False
+    if b.get("source") == CHORD_SOURCE:
+        members = chord_members(b)
+        return bool(members) and all(
+            binding_state(member) is True for member in members
+        )
     source = b.get("source")
     if source == "joystick":
         return _resolve_joystick(b)
@@ -75,6 +213,14 @@ def binding_state(binding: object) -> bool | None:
     b = migrate_binding(binding)
     if b is None:
         return False
+    if b.get("source") == CHORD_SOURCE:
+        members = chord_members(b)
+        if members is None:
+            return False
+        states = [binding_state(member) for member in members]
+        if any(state is False for state in states):
+            return False
+        return True if all(state is True for state in states) else None
     source = b.get("source")
     try:
         if source == "joystick":
@@ -120,6 +266,8 @@ def resolve_press_count(binding: object) -> int | None:
     b = migrate_binding(binding)
     if b is None:
         return None
+    if b.get("source") == CHORD_SOURCE:
+        return None
     source = b.get("source")
     try:
         if source == "button_device":
@@ -152,6 +300,11 @@ def binding_display_name(raw: object) -> str:
     b = migrate_binding(raw)
     if b is None:
         return "None"
+    if b.get("source") == CHORD_SOURCE:
+        members = chord_members(b)
+        if members is None:
+            return "None"
+        return " + ".join(binding_display_name(member) for member in members)
     label = b.get("label")
     if label:
         return str(label)

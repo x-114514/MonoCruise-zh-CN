@@ -26,6 +26,9 @@ from styles import (
     UPDATE_BUTTON_STYLE, RELEASE_TITLE_STYLE, PRERELEASE_BADGE_STYLE
 )
 from packaging.version import Version, InvalidVersion
+from shared.build_flavor import AUTO_UPDATES_LOCKED
+from shared.i18n import set_language, tr
+from localized_notice import LockedUpdateWindow
 
 # Repo root on sys.path for bundled `shared` (source tree and frozen updater).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1209,9 +1212,19 @@ def _window_icon_path() -> str | None:
     return candidate if os.path.isfile(candidate) else None
 
 
+def _configure_language() -> None:
+    try:
+        with open(os.path.join(install_root(), "config.json"), encoding="utf-8") as fh:
+            language = json.load(fh).get("ui_language", "zh_CN")
+    except (OSError, ValueError, TypeError):
+        language = "zh_CN"
+    set_language(language)
+
+
 def main():
+    _configure_language()
     duplicate = _other_instance_running()
-    if not duplicate:
+    if not duplicate and not AUTO_UPDATES_LOCKED:
         clean_stale_staging()
 
     app = QApplication(sys.argv)
@@ -1221,18 +1234,25 @@ def main():
         app.setWindowIcon(QIcon(icon_path))
 
     if duplicate:
-        QMessageBox.warning(None, "MonoCruise Updater",
-                            "The MonoCruise updater is already running.")
+        QMessageBox.warning(
+            None,
+            tr("updater.title"),
+            tr("updater.already_running"),
+        )
         sys.exit(0)
 
-    window = UpdaterWindow()
+    window = (
+        LockedUpdateWindow(installed_version_text(install_root()))
+        if AUTO_UPDATES_LOCKED
+        else UpdaterWindow()
+    )
     window.orphan_fetch = None
     window.show()
 
     code = app.exec()
     # Window is gone; joining an abandoned fetch thread here is invisible to
     # the user and avoids destroying a running QThread at interpreter exit.
-    if window.orphan_fetch is not None:
+    if not AUTO_UPDATES_LOCKED and window.orphan_fetch is not None:
         window.orphan_fetch.wait()
     sys.exit(code)
 

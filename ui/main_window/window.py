@@ -35,6 +35,7 @@ from core.usage_hours import (
     prompt_is_due,
     record_prompt_dismissed,
 )
+from shared.i18n import tr
 from ui.cc_panel.main import cc_panel as CcPanel
 from ui.main_window.banner import BannerState, BannerWidget
 from ui.main_window.confirmation_overlay import show_confirmation
@@ -248,12 +249,12 @@ class MonoCruiseWindow(QMainWindow):
         lay.setContentsMargins(16, 0, 16, 0)
         lay.setSpacing(4)
 
-        title = QLabel("Live preview coming soon")
+        title = QLabel(tr("preview.title"))
         title.setObjectName("previewTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(title)
 
-        subtitle = QLabel("You will be able to tune MonoCruise live in this panel.")
+        subtitle = QLabel(tr("preview.subtitle"))
         subtitle.setObjectName("previewSubtitle")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setWordWrap(True)
