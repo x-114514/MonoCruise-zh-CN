@@ -174,20 +174,6 @@ def binding_signature(raw: object) -> tuple | None:
     return _single_signature(binding)
 
 
-def ordinary_input_signatures(raw: object) -> frozenset[tuple]:
-    """Non-modifier inputs that an action exclusively owns inside MonoCruise."""
-    return frozenset(
-        signature
-        for member in binding_members(raw)
-        if not is_modifier_binding(member)
-        and (signature := _single_signature(member)) is not None
-    )
-
-
-def bindings_conflict(left: object, right: object) -> bool:
-    return bool(ordinary_input_signatures(left) & ordinary_input_signatures(right))
-
-
 def resolve_held(binding: object) -> bool:
     """True if binding is held; False on error or unassigned."""
     b = migrate_binding(binding)

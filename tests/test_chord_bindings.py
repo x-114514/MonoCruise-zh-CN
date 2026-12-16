@@ -1,4 +1,4 @@
-"""Chord binding schema, conflict rules, and cross-source state."""
+"""Chord binding schema, shared inputs, and cross-source state."""
 
 from __future__ import annotations
 
@@ -46,13 +46,14 @@ def test_chord_signature_is_order_independent():
     )
 
 
-def test_modifier_can_be_shared_but_ordinary_input_cannot():
+def test_actions_can_share_any_input_without_changing_their_own_chord():
     first = chord(KB_CTRL, KB_G)
-    second = chord(KB_CTRL, JOY_1)
-    assert not ib.bindings_conflict(first, second)
-    assert ib.bindings_conflict(first, chord(KB_G, HID_1))
-    assert ib.bindings_conflict(KB_G, first)
-    assert not ib.bindings_conflict(KB_CTRL, first)
+    second = chord(KB_G, JOY_1)
+    assert ib.binding_signature(first) != ib.binding_signature(second)
+    assert ib.binding_members(first) == (KB_CTRL, KB_G)
+    assert ib.binding_members(second) == (KB_G, JOY_1)
+    assert ib.binding_members(first)[1] == ib.binding_members(second)[0]
+    assert ib.binding_signature(KB_G) != ib.binding_signature(first)
 
 
 def test_cross_source_chord_requires_every_device_and_handles_unknown(monkeypatch):

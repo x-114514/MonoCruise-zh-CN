@@ -21,11 +21,11 @@ Chords contain two or three ordinary single-input structures and may mix keyboar
 joystick button/hat, and HID button members. Nested, duplicate, undersized, and
 oversized chords are invalid and behave as unbound. Signatures are order-independent.
 
-Ctrl, Shift, and Alt are shared modifiers: they may participate in several chords
-but cannot be bound alone. Every other input belongs to at most one MonoCruise
-action. This exclusivity applies only inside MonoCruise. Inputs remain passive:
-hooks do not suppress them and no synthetic key or button is sent, so a game
-continues to receive the same combination.
+Any input may be shared by several MonoCruise bindings. Actions are evaluated
+independently: if `A+B` and `A+C` are assigned and all three inputs are held,
+both complete chords activate. Ctrl, Shift, and Alt participate in chords but
+cannot be bound alone. Inputs remain passive: hooks do not suppress them and no
+synthetic key or button is sent, so a game continues to receive the same inputs.
 
 The main pedal thread qualifies a chord after every member has remained held for
 80 ms. Qualification publishes one short-press count; holding longer does not

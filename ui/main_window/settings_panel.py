@@ -33,7 +33,6 @@ from core.chord_capture import ChordCaptureSession
 from core.input_bindings import (
     binding_members,
     binding_signature,
-    bindings_conflict,
     is_chord_binding,
     migrate_binding,
     resolve_held,
@@ -1338,7 +1337,6 @@ class SettingsPanel(QWidget):
 
     def _finish_capture(self, key: str, binding: dict) -> None:
         self._stop_configuring()
-        self._steal_duplicates(binding, except_key=key)
         self._set(key, binding)
         # Keep the blue highlight off, and CC actions suppressed, until the
         # freshly assigned input is physically released.
@@ -1350,20 +1348,6 @@ class SettingsPanel(QWidget):
             except Exception:
                 logger.debug("failed to set capture guard", exc_info=True)
         self._refresh_bind_button(key)
-
-    def _steal_duplicates(self, binding: dict, *, except_key: str) -> None:
-        """Move the input if it was bound to another action: one input, one action."""
-        if not binding_members(binding):
-            return
-        for other in _BIND_KEYS:
-            if other == except_key:
-                continue
-            existing = getattr(self._settings, other)
-            if bindings_conflict(binding, existing):
-                setattr(self._settings, other, None)
-                logger.info("binding moved: %s unassigned", other)
-                if other in self._bind_buttons:
-                    self._refresh_bind_button(other)
 
     @staticmethod
     def _binding_signature(b: dict | None) -> tuple | None:

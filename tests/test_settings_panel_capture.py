@@ -344,7 +344,7 @@ def test_combo_recording_collects_cross_device_inputs_then_saves_on_release(
     assert not buttons.data.capture_active
 
 
-def test_new_chord_takes_ordinary_inputs_from_other_actions_only(panel, monkeypatch):
+def test_new_chord_preserves_overlapping_bindings_on_other_actions(panel, monkeypatch):
     settings = Settings.instance()
     monkeypatch.setattr(settings, "cc_dec_button", {"source": "keyboard", "code": "G"})
     monkeypatch.setattr(
@@ -363,5 +363,5 @@ def test_new_chord_takes_ordinary_inputs_from_other_actions_only(panel, monkeypa
     panel._finish_capture(_KEY, binding)
 
     assert settings.cc_start_button == binding
-    assert settings.cc_dec_button is None
+    assert settings.cc_dec_button == {"source": "keyboard", "code": "G"}
     assert settings.acc_dist_inc_button == {"source": "keyboard", "code": "Ctrl"}

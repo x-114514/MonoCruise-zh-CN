@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from core.cruise_control_thread.acc_distance import step_gap_level
+from core.input_bindings import binding_display_name
 from core.settings import Settings
 from ui.main_window.settings_panel import SettingsPanel
 from shared.i18n import tr
@@ -173,12 +174,15 @@ def test_apply_settings_restores_the_row_visibility(panel):
     assert _gap_row_shown(panel) is True
 
 
-def test_a_gap_button_gives_its_input_up_to_a_cruise_button(panel):
+def test_a_gap_button_keeps_a_shared_input_when_a_cruise_button_uses_it(panel):
     binding = {"source": "keyboard", "code": "f7"}
     panel._finish_capture("acc_dist_inc_button", binding)
     assert Settings.instance().acc_dist_inc_button == binding
 
     panel._finish_capture("cc_start_button", dict(binding))
 
-    assert Settings.instance().acc_dist_inc_button is None
-    assert panel._bind_buttons["acc_dist_inc_button"].text() == tr("common.none")
+    assert Settings.instance().acc_dist_inc_button == binding
+    assert Settings.instance().cc_start_button == binding
+    display = binding_display_name(binding)
+    assert panel._bind_buttons["acc_dist_inc_button"].text() == display
+    assert panel._bind_buttons["cc_start_button"].text() == display
