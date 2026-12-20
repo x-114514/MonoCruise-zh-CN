@@ -13,6 +13,10 @@ from tests.test_sdk_version_match import _FakeSource, _plugins, sdk  # noqa: F40
 
 _OURS = b"ets2la_plugin.dll monocruise ncz build"
 _STOCK_160 = b"ets2la_plugin.dll@1.60"
+_CONTROLLER = "scs_sdk_controller.dll"
+_CONTROLLER_VERSIONS = frozenset({"1.59", "1.60", "1.61", "1.62"})
+_CONTROLLER_SHA = "6be2a2e89ca20aac0d1848c9f9a0265927426208"
+_STOCK_CONTROLLER_SHA = "aeac096c960477326867cecfaba56f17354557f0"
 
 
 @pytest.fixture
@@ -131,3 +135,62 @@ def test_results_say_which_files_came_from_an_override(sdk, override):
 
     assert result.overrides == ["ets2la_plugin.dll"]
     assert set(result.installed) > set(result.overrides)
+
+
+def test_shipped_controller_override_covers_all_current_game_versions():
+    items = [item for item in ov_mod.OVERRIDES if item.name == _CONTROLLER]
+
+    assert {item.version for item in items} == _CONTROLLER_VERSIONS
+    assert {item.sha for item in items} == {_CONTROLLER_SHA}
+    assert {item.replaces for item in items} == {frozenset({_STOCK_CONTROLLER_SHA})}
+
+
+def _controller_builds(version: str = "1.60") -> tuple[ov_mod.PluginOverride, bytes, bytes]:
+    shipped = next(
+        item for item in ov_mod.OVERRIDES
+        if item.name == _CONTROLLER and item.version == version
+    )
+    fixed = shipped.path.read_bytes()
+    stock = fixed.replace(b"xipers", b"wipers")
+    return shipped, fixed, stock
+
+
+def test_controller_override_replaces_the_stock_wiper_collision_build(sdk, monkeypatch):
+    shipped, fixed, stock = _controller_builds()
+    assert git_blob_sha(stock) == _STOCK_CONTROLLER_SHA
+    assert b"ETS2LA wipers" in fixed
+    override = ov_mod.PluginOverride(
+        version="1.60",
+        name=_CONTROLLER,
+        sha=shipped.sha,
+        replaces=frozenset({git_blob_sha(stock)}),
+        bundle_dir=shipped.bundle_dir,
+    )
+    monkeypatch.setattr(ov_mod, "OVERRIDES", (override,))
+    monkeypatch.setitem(_FakeSource.payloads["1.60"], _CONTROLLER, stock)
+    game = sdk.add_game("ets2", "1.60")
+
+    results = sdk.apply(sdk.check().games_needing_action)
+
+    assert results[0].success
+    assert results[0].overrides == [_CONTROLLER]
+    assert (_plugins(game) / _CONTROLLER).read_bytes() == fixed
+
+
+def test_stock_controller_is_repaired_offline_by_the_shipped_override(sdk, monkeypatch):
+    shipped, fixed, stock = _controller_builds()
+    monkeypatch.setattr(ov_mod, "OVERRIDES", (shipped,))
+    monkeypatch.setattr(_FakeSource, "offline", True)
+    game = sdk.add_game("ets2", "1.60")
+    for name, data in _FakeSource.payloads["1.60"].items():
+        (_plugins(game) / name).write_bytes(data)
+    (_plugins(game) / _CONTROLLER).write_bytes(stock)
+
+    check = sdk.check()
+
+    assert not check.consulted_remote
+    assert check.games[0].outdated == [_CONTROLLER]
+    results = sdk.apply(check.games_needing_action)
+    assert results[0].success
+    assert results[0].overrides == [_CONTROLLER]
+    assert (_plugins(game) / _CONTROLLER).read_bytes() == fixed

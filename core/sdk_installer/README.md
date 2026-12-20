@@ -176,8 +176,14 @@ plugin, and live under their own name, so ETS2LA's files are never modified.
 
 ## Plugin overrides (`overrides.py`)
 
-The mechanism for shipping MonoCruise's own build of an upstream file. None is
-active: the 1.61 `ets2la_plugin.dll` NCZ build was retired on 2026-10-10 in favour
+The mechanism for shipping MonoCruise's own build of an upstream file. The current
+override is `scs_sdk_controller.dll` for game versions 1.59 through 1.62. Those
+versions publish the same upstream binary. The local build changes its seven
+unprefixed wiper control identifiers from `wipers...` to `xipers...`, while leaving
+the `ETS2LA wipers...` identifiers unchanged. This prevents the controller from
+colliding with ETS2's built-in wiper controls.
+
+The earlier 1.61 `ets2la_plugin.dll` NCZ build was retired on 2026-10-10 in favour
 of `monocruise_tmp.dll`, so ETS2LA's plugin is never replaced. Its SHA is in
 `RETIRED`: an install still carrying it counts as stale even offline, and the stock
 file comes back on the next install (from the API, else the cache or the bundle).

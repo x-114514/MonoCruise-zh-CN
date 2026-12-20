@@ -42,7 +42,20 @@ class PluginOverride:
         return self.path
 
 
-OVERRIDES: tuple[PluginOverride, ...] = ()
+_CONTROLLER_SHA = "6be2a2e89ca20aac0d1848c9f9a0265927426208"
+_STOCK_CONTROLLER_SHA = frozenset({"aeac096c960477326867cecfaba56f17354557f0"})
+_CONTROLLER_VERSIONS = ("1.59", "1.60", "1.61", "1.62")
+
+# Renames the plugin's unprefixed wiper controls so they no longer collide with ETS2.
+OVERRIDES: tuple[PluginOverride, ...] = tuple(
+    PluginOverride(
+        version=version,
+        name="scs_sdk_controller.dll",
+        sha=_CONTROLLER_SHA,
+        replaces=_STOCK_CONTROLLER_SHA,
+    )
+    for version in _CONTROLLER_VERSIONS
+)
 
 # Builds of upstream files we once shipped as overrides. An install still carrying one is
 # stale even offline, so the stock file comes back.

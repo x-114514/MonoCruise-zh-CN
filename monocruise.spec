@@ -22,6 +22,8 @@ datas = [
     ('core/aeb/AEB_warning.wav','core/aeb'),
     # MonoCruise's own game plugins, built from tmp_plugin/ (core/sdk_installer/README.md).
     ('core/sdk_installer/own', 'core/sdk_installer/own'),
+    # Local fixes for upstream game plugins, checked by SHA before installation.
+    ('core/sdk_installer/overrides', 'core/sdk_installer/overrides'),
     # Offline game plugin fallback, filled by tools/fetch_sdk_bundle.py (release.yml).
     ('core/sdk_installer/bundled', 'core/sdk_installer/bundled'),
     # Window icon: window.py resolves _PROJECT_ROOT to _internal when frozen.
